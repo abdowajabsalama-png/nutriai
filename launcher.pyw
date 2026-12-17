@@ -42,7 +42,7 @@ try:
     log("Launcher started - killing stale processes for clean reload")
 
     # Clean stale instances to ensure updated code runs
-    kill_ports((8000, 8501))
+    kill_ports((8000, 8501, 8502))
     time.sleep(0.5)
 
     VENV_PYTHON = os.path.join(PROJECT_DIR, "venv", "Scripts", "python.exe")
@@ -66,21 +66,32 @@ try:
         stderr=subprocess.DEVNULL
     )
 
+    log("Starting Admin Dashboard (Streamlit)...")
+    subprocess.Popen(
+        [VENV_PYTHON, "-m", "streamlit", "run", "frontend/admin_dashboard.py", "--server.port", "8502", "--server.headless", "true"],
+        cwd=PROJECT_DIR,
+        creationflags=CREATE_NO_WINDOW,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL
+    )
+
     # Wait for ports to become active
     for i in range(50):
-        if is_port_open(8000) and is_port_open(8501):
+        if is_port_open(8000) and is_port_open(8501) and is_port_open(8502):
             log(f"Services ready in {(i+1)*100}ms")
             break
         time.sleep(0.1)
 
     time.sleep(1)
 
-    # Open API tab first, then Website tab so Website is active in front!
+    # Open API and Admin Dashboard tabs first, then Website tab so Website is active in front!
     log("Opening browser tabs...")
-    try:
-        os.startfile("http://127.0.0.1:8000/docs")
-    except Exception:
-        webbrowser.open("http://127.0.0.1:8000/docs")
+    for url in ("http://127.0.0.1:8000/docs", "http://localhost:8502"):
+        try:
+            os.startfile(url)
+        except Exception:
+            webbrowser.open(url)
+        time.sleep(0.4)
 
     time.sleep(0.8)
 

@@ -4,10 +4,13 @@ Handles persistent storage for Users, Diet Sessions, Meal Plans, and Chat Histor
 """
 
 import os
+import hmac
+import hashlib
+import secrets
 import sqlite3
 import json
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any
 
 logger = logging.getLogger("nutriai.database")
@@ -16,6 +19,29 @@ logger = logging.getLogger("nutriai.database")
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 DB_PATH  = os.path.join(DATA_DIR, "nutriai.db")
+
+PBKDF2_ITERATIONS = 100_000
+HASH_PREFIX = "pbkdf2_sha256$"
+
+
+def hash_password(password: str) -> str:
+    """Hash a plaintext password using PBKDF2-HMAC-SHA256 with a random salt."""
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), PBKDF2_ITERATIONS)
+    return f"{HASH_PREFIX}{salt}${dk.hex()}"
+
+
+def verify_password(plain_password: str, stored_password: str) -> bool:
+    """Verify a password against PBKDF2 hash (or legacy plaintext for existing demo records)."""
+    if stored_password.startswith(HASH_PREFIX):
+        try:
+            rest = stored_password[len(HASH_PREFIX):]
+            salt, expected_hex = rest.split("$", 1)
+            dk = hashlib.pbkdf2_hmac("sha256", plain_password.encode("utf-8"), salt.encode("utf-8"), PBKDF2_ITERATIONS)
+            return hmac.compare_digest(dk.hex(), expected_hex)
+        except Exception:
+            return False
+    return hmac.compare_digest(plain_password, stored_password)
 
 
 def get_connection() -> sqlite3.Connection:
@@ -27,23 +53,46 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 
+def _ensure_column(cursor: sqlite3.Cursor, table: str, column: str, definition: str) -> None:
+    """Add a column safely if an existing SQLite database lacks it."""
+    cols = {row[1] for row in cursor.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition};")
+
+
 def init_db():
-    """Initialize database tables and indexes."""
+    """Initialize database tables, migrations, indexes, and default admin."""
     os.makedirs(DATA_DIR, exist_ok=True)
     with get_connection() as conn:
         cursor = conn.cursor()
-        
+
         # 1. Users Table
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 username TEXT PRIMARY KEY,
                 password TEXT NOT NULL,
                 email TEXT NOT NULL,
+                is_verified INTEGER NOT NULL DEFAULT 1,
+                role TEXT NOT NULL DEFAULT 'user',
                 created_at TEXT NOT NULL
             );
         """)
+        _ensure_column(cursor, "users", "is_verified", "INTEGER NOT NULL DEFAULT 1")
+        _ensure_column(cursor, "users", "role", "TEXT NOT NULL DEFAULT 'user'")
 
-        # 2. Sessions Table (Stores 15-day plans and metadata)
+        # 2. Email OTP Verification Table
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS email_otps (
+                username TEXT PRIMARY KEY,
+                email TEXT NOT NULL,
+                otp_code TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (username) REFERENCES users(username) ON DELETE CASCADE
+            );
+        """)
+
+        # 3. Sessions Table (Stores 15-day plans and metadata)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS sessions (
                 session_id TEXT PRIMARY KEY,
@@ -56,7 +105,7 @@ def init_db():
             );
         """)
 
-        # 3. Messages Table (Chat conversation memory per session)
+        # 4. Messages Table (Chat conversation memory per session)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS messages (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -73,11 +122,27 @@ def init_db():
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id);")
 
         conn.commit()
+
+    seed_default_admin()
     logger.info("NutriAI SQLite database initialized at: %s", DB_PATH)
 
 
+def seed_default_admin() -> None:
+    """Ensure a default admin account exists for the Admin Dashboard."""
+    admin_user = os.getenv("ADMIN_USERNAME", "admin")
+    admin_pass = os.getenv("ADMIN_PASSWORD", "admin1234")
+    admin_email = os.getenv("ADMIN_EMAIL", "admin@nutriai.local")
+    existing = get_user(admin_user)
+    if not existing:
+        create_user(admin_user, admin_pass, admin_email, is_verified=True, role="admin")
+    elif existing.get("role") != "admin":
+        with get_connection() as conn:
+            conn.execute("UPDATE users SET role = 'admin', is_verified = 1 WHERE username = ?", (admin_user,))
+            conn.commit()
+
+
 # ══════════════════════════════════════════════════════════════════════════════
-# USER OPERATIONS
+# USER & OTP OPERATIONS
 # ══════════════════════════════════════════════════════════════════════════════
 
 def get_user(username: str) -> Optional[Dict[str, Any]]:
@@ -89,14 +154,24 @@ def get_user(username: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def create_user(username: str, password: str, email: str) -> bool:
-    """Create a new user. Returns True on success, False if user exists."""
+def create_user(
+    username: str,
+    password: str,
+    email: str,
+    is_verified: bool = False,
+    role: str = "user",
+) -> bool:
+    """Create a new user with a hashed password. Returns False if username already exists."""
     now = datetime.utcnow().isoformat()
+    hashed = hash_password(password)
     try:
         with get_connection() as conn:
             conn.execute(
-                "INSERT INTO users (username, password, email, created_at) VALUES (?, ?, ?, ?)",
-                (username, password, email, now),
+                """
+                INSERT INTO users (username, password, email, is_verified, role, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (username, hashed, email, 1 if is_verified else 0, role, now),
             )
             conn.commit()
         return True
@@ -104,11 +179,116 @@ def create_user(username: str, password: str, email: str) -> bool:
         return False
 
 
+def upgrade_legacy_password(username: str, plain_password: str) -> None:
+    """Upgrade a legacy plaintext password to PBKDF2 hash upon successful login."""
+    hashed = hash_password(plain_password)
+    with get_connection() as conn:
+        conn.execute("UPDATE users SET password = ? WHERE username = ?", (hashed, username))
+        conn.commit()
+
+
+def set_user_verified(username: str, verified: bool = True) -> None:
+    """Mark a user account as email-verified."""
+    with get_connection() as conn:
+        conn.execute("UPDATE users SET is_verified = ? WHERE username = ?", (1 if verified else 0, username))
+        conn.commit()
+
+
+def save_otp(username: str, email: str, otp_code: str, ttl_minutes: int = 10) -> None:
+    """Store or replace an active OTP code for a user."""
+    now = datetime.utcnow()
+    expires_at = (now + timedelta(minutes=ttl_minutes)).isoformat()
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO email_otps (username, email, otp_code, expires_at, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(username) DO UPDATE SET
+                email = excluded.email,
+                otp_code = excluded.otp_code,
+                expires_at = excluded.expires_at,
+                created_at = excluded.created_at
+            """,
+            (username, email, otp_code, expires_at, now.isoformat()),
+        )
+        conn.commit()
+
+
+def verify_and_consume_otp(username: str, otp_code: str) -> tuple[bool, str]:
+    """Verify OTP code, mark user verified, and delete consumed OTP. Returns (ok, reason)."""
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM email_otps WHERE username = ?", (username,)).fetchone()
+        if not row:
+            return False, "No pending verification code found for this user"
+
+        expires_at = datetime.fromisoformat(row["expires_at"])
+        if datetime.utcnow() > expires_at:
+            conn.execute("DELETE FROM email_otps WHERE username = ?", (username,))
+            conn.commit()
+            return False, "Verification code has expired. Please request a new code."
+
+        if not hmac.compare_digest(row["otp_code"].strip(), otp_code.strip()):
+            return False, "Invalid verification code"
+
+        conn.execute("UPDATE users SET is_verified = 1 WHERE username = ?", (username,))
+        conn.execute("DELETE FROM email_otps WHERE username = ?", (username,))
+        conn.commit()
+        return True, "Account verified successfully"
+
+
 def get_all_users() -> List[Dict[str, Any]]:
     """Return all registered users (excluding password) for admin/defense review."""
     with get_connection() as conn:
-        rows = conn.execute("SELECT username, email, created_at FROM users ORDER BY created_at DESC").fetchall()
+        rows = conn.execute(
+            """
+            SELECT u.username, u.email, u.is_verified, u.role, u.created_at,
+                   COUNT(s.session_id) AS session_count
+            FROM users u
+            LEFT JOIN sessions s ON u.username = s.username
+            GROUP BY u.username
+            ORDER BY u.created_at DESC
+            """
+        ).fetchall()
         return [dict(r) for r in rows]
+
+
+def get_admin_stats() -> Dict[str, Any]:
+    """Aggregate system-wide statistics for the standalone Admin Dashboard."""
+    with get_connection() as conn:
+        total_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        verified_users = conn.execute("SELECT COUNT(*) FROM users WHERE is_verified = 1").fetchone()[0]
+        total_sessions = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+        plans_generated = conn.execute("SELECT COUNT(*) FROM sessions WHERE diet_plan_json IS NOT NULL").fetchone()[0]
+        total_messages = conn.execute("SELECT COUNT(*) FROM messages WHERE role != 'system'").fetchone()[0]
+
+        lang_rows = conn.execute(
+            "SELECT COALESCE(language, 'ar') AS language, COUNT(*) AS cnt FROM sessions GROUP BY COALESCE(language, 'ar')"
+        ).fetchall()
+        language_breakdown = {row["language"]: row["cnt"] for row in lang_rows}
+
+        recent_rows = conn.execute(
+            """
+            SELECT s.session_id, s.username, s.language,
+                   (s.diet_plan_json IS NOT NULL) AS has_plan,
+                   s.created_at, s.updated_at,
+                   COUNT(m.id) AS message_count
+            FROM sessions s
+            LEFT JOIN messages m ON s.session_id = m.session_id AND m.role != 'system'
+            GROUP BY s.session_id
+            ORDER BY s.updated_at DESC
+            LIMIT 25
+            """
+        ).fetchall()
+
+    return {
+        "total_users": total_users,
+        "verified_users": verified_users,
+        "total_sessions": total_sessions,
+        "plans_generated": plans_generated,
+        "total_messages": total_messages,
+        "language_breakdown": language_breakdown,
+        "recent_sessions": [dict(r) for r in recent_rows],
+    }
 
 
 # ══════════════════════════════════════════════════════════════════════════════

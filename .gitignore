@@ -2,10 +2,16 @@ venv/
 __pycache__/
 *.pyc
 .env
+client_secret*.json
+credentials.json
+gmail_token.json
 data/*.db
 data/*.db-journal
 launcher.log
 debug_plan*.pdf
+test_*.pdf
+test_*.bin
 *.log
+*.err
 ngrok.exe
 ngrok.yml

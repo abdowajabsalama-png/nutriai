@@ -16,8 +16,8 @@ from fastapi import HTTPException
 # ══════════════════════════════════════════════════════════════════════════════
 
 GROQ_BASE_URL    = "https://api.groq.com/openai/v1"
-DEFAULT_MODEL    = "llama-3.3-70b-versatile"   # best quality on Groq
-FAST_MODEL       = "llama-3.1-8b-instant"       # ultra-fast for chat
+DEFAULT_MODEL    = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+FAST_MODEL       = os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b")
 REQUEST_TIMEOUT  = 60.0
 
 
@@ -174,17 +174,33 @@ class GroqProvider:
         self,
         messages:    List[Dict[str, str]],
         temperature: float = 0.7,
-        max_tokens:  int   = 1024,
+        max_tokens:  int   = 3072,
         model:       Optional[str] = None,
+        diet_plan:   Optional[Dict] = None,
     ) -> str:
         """
         Multi-turn: full conversation history → next assistant reply.
-        Uses FAST_MODEL (8b) for low-latency chat responses.
+        Uses FAST_MODEL for low-latency chat responses.
         Returns raw text string.
         """
+        payload_messages = list(messages)
+        if diet_plan:
+            summary = (
+                f"\n[Active Plan Context] Daily Calories: {diet_plan.get('daily_calories', '')}; "
+                f"Macros: {diet_plan.get('macros', {})}; "
+                f"Summary: {diet_plan.get('user_profile_summary', '')}"
+            )
+            if payload_messages and payload_messages[0].get("role") == "system":
+                payload_messages[0] = {
+                    "role": "system",
+                    "content": payload_messages[0].get("content", "") + summary,
+                }
+            else:
+                payload_messages.insert(0, {"role": "system", "content": summary.strip()})
+
         payload = {
-            "model":       model or FAST_MODEL,   # 8b is fast enough for chat
-            "messages":    messages,
+            "model":       model or FAST_MODEL,
+            "messages":    payload_messages,
             "temperature": temperature,
             "max_tokens":  max_tokens,
         }

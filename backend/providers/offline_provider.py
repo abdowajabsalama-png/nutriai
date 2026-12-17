@@ -78,6 +78,10 @@ class OfflineProvider:
         if allergies_s and allergies_s.lower() not in ('none', 'لا يوجد', 'بدون'):
             data['allergies'] = [a.strip() for a in allergies_s.split(',') if a.strip()]
 
+        other_intol = get_val(r'Other intolerances:\s*(.+)')
+        if other_intol and other_intol.lower() not in ('none', 'لا يوجد', 'بدون'):
+            data['allergies'].extend([a.strip() for a in other_intol.split(',') if a.strip()])
+
         return data
 
     async def chat(
@@ -376,22 +380,218 @@ class OfflineProvider:
                     ]
 
             b = b_opts[(day_num - 1) % len(b_opts)]
-            l = l_opts[(day_num - 1) % len(l_opts)]
-            d = d_opts[(day_num - 1) % len(d_opts)]
-            s = s_opts[(day_num - 1) % len(s_opts)]
+            l = l_opts[(day_num + (day_num - 1) // len(l_opts) - 1) % len(l_opts)]
+            d = d_opts[(day_num + 2 * ((day_num - 1) // len(d_opts)) - 1) % len(d_opts)]
+            s = s_opts[(day_num + ((day_num - 1) // len(s_opts)) * 3 - 1) % len(s_opts)]
 
-            # Allergies & Intolerance replacement rules
-            if data['lactose']:
-                if is_ar:
-                    b = b.replace('حليب قليل الدسم', 'حليب لوز غير محلى').replace('زبادي', 'زبادي خالي من اللاكتوز').replace('جبنة قريش', 'توفو متبل')
-                else:
-                    b = b.replace('Greek yogurt', 'Dairy-free almond yogurt').replace('feta cheese', 'vegan cheese')
-            if data['gluten']:
-                if is_ar:
-                    b = b.replace('رغيف بلدي', 'خبز خالي من الجلوتين').replace('توست أسمر', 'توست خالي من الجلوتين')
-                else:
-                    b = b.replace('whole wheat toast', 'gluten-free toast').replace('pita bread', 'gluten-free wrap')
-                    l = l.replace('wrap', 'quinoa bowl')
+            # Comprehensive Allergy & Intolerance Sanitization across all 4 meals
+            allergy_blob = " ".join(data.get('allergies', [])).lower()
+            has_nut_allergy = any(k in allergy_blob for k in ['nut', 'مكسرات', 'لوز', 'جوز', 'كاجو', 'بندق', 'almond', 'walnut'])
+            has_peanut_allergy = any(k in allergy_blob for k in ['peanut', 'فول سوداني'])
+            has_sesame_allergy = any(k in allergy_blob for k in ['sesame', 'سمسم', 'طحين'])
+            has_soy_allergy = any(k in allergy_blob for k in ['soy', 'صويا', 'توفو', 'تيمبيه'])
+            has_egg_allergy = any(k in allergy_blob for k in ['egg', 'بيض'])
+            has_fish_allergy = any(k in allergy_blob for k in ['fish', 'shellfish', 'سمك', 'بحرية', 'تونة', 'سلمون'])
+
+            def _replace_map(txt: str, pairs: list[tuple[str, str]]) -> str:
+                # Single-pass replacement (longest keys first) to prevent double-substitution
+                ordered = sorted(pairs, key=lambda kv: len(kv[0]), reverse=True)
+                pattern = re.compile("|".join(re.escape(k) for k, _ in ordered))
+                lookup = dict(ordered)
+                return pattern.sub(lambda m: lookup[m.group(0)], txt)
+
+            def _sanitize_meal(text: str) -> str:
+                if data['lactose']:
+                    if is_ar:
+                        milk_sub = "حليب الشوفان" if has_nut_allergy else "حليب لوز غير محلى"
+                        if data['gluten']:
+                            milk_sub = "حليب جوز الهند الخفيف"
+                        cheese_sub = "أفوكادو متبل بالليمون والزعتر" if has_soy_allergy else "توفو متبل بالأعشاب"
+                        text = _replace_map(text, [
+                            ("بالحليب قليل الدسم", f"ب{milk_sub}"),
+                            ("بالحليب خفيف الدسم", f"ب{milk_sub}"),
+                            ("بالحليب واللوز", f"ب{milk_sub}"),
+                            ("حليب قليل الدسم", milk_sub),
+                            ("حليب خفيف الدسم", milk_sub),
+                            ("زبادي يوناني طبيعي", "زبادي جوز الهند غير المحلى"),
+                            ("كوب زبادي يوناني", "كوب زبادي نباتي خالي من اللاكتوز"),
+                            ("زبادي يوناني", "زبادي نباتي خالي من اللاكتوز"),
+                            ("كوب زبادي خفيف", "كوب زبادي نباتي خالي من اللاكتوز"),
+                            ("كوب زبادي طبيعي صغير", "كوب زبادي نباتي خالي من اللاكتوز"),
+                            ("زبادي", "زبادي نباتي خالي من اللاكتوز"),
+                            ("جبنة قريش", cheese_sub),
+                            ("جبن قريش", cheese_sub),
+                            ("جبن القريش", cheese_sub),
+                            ("جبن حلوم أو بانير مشوي", "فطر بورتوبيللو مشوي بالأعشاب"),
+                            ("مع جبن فيتا", "مع زيتون أسود"),
+                            ("والجبن", "والأفوكادو"),
+                            ("جبن خالي من الكربوهيدرات", "شرائح أفوكادو"),
+                            ("زبدة طبيعية", "زيت زيتون بكر"),
+                        ])
+                    else:
+                        milk_sub = "oat milk" if has_nut_allergy else "unsweetened almond milk"
+                        if data['gluten']:
+                            milk_sub = "light coconut milk"
+                        cheese_sub = "spiced mashed avocado" if has_soy_allergy else "herb-seasoned tofu"
+                        text = _replace_map(text, [
+                            ("Greek yogurt parfait", "Coconut yogurt parfait"),
+                            ("Greek yogurt", "unsweetened coconut yogurt"),
+                            ("Cottage cheese", cheese_sub.capitalize()),
+                            ("cottage cheese", cheese_sub),
+                            ("feta cheese", "kalamata olives"),
+                            ("goat cheese", "avocado slices"),
+                            ("parmesan", "nutritional yeast"),
+                            ("ricotta", cheese_sub),
+                            ("lemon butter sauce", "lemon olive oil dressing"),
+                            ("herb butter", "extra-virgin olive oil"),
+                            ("whey/plant protein", "pea protein"),
+                        ])
+
+                if data['gluten']:
+                    if is_ar:
+                        text = _replace_map(text, [
+                            ("ربع رغيف بلدي كامل", "2 شريحة خبز أرز خالي من الجلوتين"),
+                            ("ربع رغيف بلدي", "خبز أرز خالي من الجلوتين"),
+                            ("رغيف بلدي", "خبز خالي من الجلوتين"),
+                            ("شريحة توست أسمر", "شريحة توست خالي من الجلوتين"),
+                            ("شريحة توست بني", "شريحة توست خالي من الجلوتين"),
+                            ("شريحة توست حبوب كاملة", "شريحة توست خالي من الجلوتين"),
+                            ("توست أسمر", "توست خالي من الجلوتين"),
+                            ("خبز حبوب كاملة", "خبز خالي من الجلوتين"),
+                            ("خبز شوفان محمص", "خبز حنطة سوداء خالي من الجلوتين"),
+                            ("حليب الشوفان", "حليب جوز الهند"),
+                            ("طبق شوفان", "طبق كينوا دافئة"),
+                            ("شوفان كامل", "حبوب كينوا كاملة"),
+                            ("شوفان ليلي", "بودينغ كينوا ليلي"),
+                        ])
+                    else:
+                        text = _replace_map(text, [
+                            ("whole wheat toast", "gluten-free toast"),
+                            ("whole grain toast", "gluten-free toast"),
+                            ("whole-grain pita bread", "gluten-free flatbread"),
+                            ("pita bread", "gluten-free flatbread"),
+                            ("Steel-cut oatmeal", "Warm quinoa porridge"),
+                            ("Overnight oats", "Overnight quinoa bowl"),
+                            ("Rolled oats", "Quinoa flakes"),
+                            ("and oats", "and chia seeds"),
+                            ("wrap", "quinoa bowl"),
+                        ])
+
+                if has_nut_allergy:
+                    if is_ar:
+                        alt_milk = "حليب الشوفان" if not data['gluten'] else "حليب جوز الهند غير المحلى"
+                        text = _replace_map(text, [
+                            ("بحليب اللوز الخالي من السكر", "ب" + alt_milk),
+                            ("حليب لوز غير محلى", alt_milk),
+                            ("واللوز", "وبذور اليقطين"),
+                            ("جوز مجروش", "بذور اليقطين"),
+                            ("جوز المكاديميا أو اللوز الني", "بذور اليقطين وبذور دوار الشمس"),
+                            ("المكسرات النية", "بذور اليقطين وبذور دوار الشمس"),
+                            ("حفنة مكسرات نية", "ملعقتان بذور يقطين ودوار الشمس"),
+                            ("7 حبات لوز ني غير مملح", "ملعقة بذور يقطين محمصة"),
+                            ("حفنة صغيرة من عين الجمل", "ملعقة بذور الكتان واليقطين"),
+                            ("من اللوز الني غير المملح", "من بذور اليقطين ودوار الشمس"),
+                            ("ملعقة زبدة فول سوداني طبيعية بدون سكر", "ملعقة بذور الشيا والكتان"),
+                            ("ملعقة زبدة فول سوداني طبيعية", "شريحة أفوكادو مهروس"),
+                        ])
+                    else:
+                        alt_milk = "oat milk" if not data['gluten'] else "coconut milk"
+                        text = _replace_map(text, [
+                            ("almond milk", alt_milk),
+                            ("almond butter", "sunflower seed butter"),
+                            ("natural peanut butter", "sunflower seed butter"),
+                            ("crushed walnuts", "pumpkin seeds"),
+                            ("raw walnuts", "pumpkin seeds"),
+                            ("raw macadamia nuts", "roasted pumpkin & sunflower seeds"),
+                            ("raw mixed nuts", "sunflower seeds"),
+                            ("raw almonds", "pumpkin seeds"),
+                            ("walnuts", "pumpkin seeds"),
+                        ])
+
+                if has_peanut_allergy:
+                    if is_ar:
+                        text = _replace_map(text, [
+                            ("ملعقة زبدة فول سوداني طبيعية بدون سكر", "ملعقة بذور الشيا والكتان"),
+                            ("ملعقة زبدة فول سوداني طبيعية", "شريحة أفوكادو مهروس"),
+                        ])
+                    else:
+                        text = text.replace("natural peanut butter", "sunflower seed butter")
+
+                if has_sesame_allergy:
+                    if is_ar:
+                        text = _replace_map(text, [
+                            ("مع ملعقة حمص حب مطحون", "مع شرائح أفوكادو"),
+                            ("غموس الحمص الصحي", "غموس الأفوكادو"),
+                        ])
+                    else:
+                        text = _replace_map(text, [
+                            ("with hummus", "with guacamole"),
+                            ("and tahini", "and olive oil"),
+                        ])
+
+                if has_soy_allergy:
+                    if is_ar:
+                        text = _replace_map(text, [
+                            ("حليب الصويا", "حليب جوز الهند"),
+                            ("تيمبيه أو توفو مشوي", "فاصوليا بيضاء وبقوليات متبلة"),
+                            ("توفو مخفوق", "حمص مهروس متبل"),
+                            ("توفو مقلب", "عدس وبقوليات مطهوة"),
+                            ("توفو متبل بالأعشاب", "فاصوليا مهروسة بالأعشاب"),
+                        ])
+                    else:
+                        alt_milk = "oat milk" if not data['gluten'] else "coconut milk"
+                        text = _replace_map(text, [
+                            ("soy milk", alt_milk),
+                            ("Tofu scramble", "Spiced chickpea scramble"),
+                            ("marinated tempeh", "roasted chickpeas"),
+                            ("Stir-fried tofu", "Stir-fried chickpeas"),
+                            ("or tofu", "or chickpeas"),
+                            ("and edamame", "and black beans"),
+                        ])
+
+                if has_egg_allergy:
+                    if is_ar:
+                        text = _replace_map(text, [
+                            ("بيضتان مسلوقتان", "فول مدمس بزيت الزيتون"),
+                            ("بيضة مسلوقة", "حمص متبل بالأعشاب"),
+                            ("أومليت بيض بالسبانخ", "سبانخ سوتيه مع أفوكادو"),
+                            ("بيض مسلوق", "أفوكادو مشوي"),
+                            ("فطيرة بيض", "فطيرة خضار بالحمص"),
+                            ("عجة بيض", "مقلقل خضار ومشروم"),
+                        ])
+                    else:
+                        text = _replace_map(text, [
+                            ("Scrambled eggs", "Spiced chickpea scramble"),
+                            ("Poached eggs", "Smashed chickpeas"),
+                            ("boiled eggs", "roasted chickpeas"),
+                            ("omelet", "veggie scramble"),
+                            ("frittata", "veggie bake"),
+                        ])
+
+                if has_fish_allergy:
+                    if is_ar:
+                        text = _replace_map(text, [
+                            ("سمك سلمون مشوي", "صدر دجاج مشوي" if not (is_veg or is_vegan) else "عدس وخضار مشوية"),
+                            ("سمك فيليه مشوي", "صدر دجاج مشوي" if not (is_veg or is_vegan) else "كوسا وفاصوليا مشوية"),
+                            ("فيليه سمك مشوي", "صدر دجاج مشوي" if not (is_veg or is_vegan) else "قرنبيط مشوي بالأعشاب"),
+                            ("علبة تونة مصفاة", "شرائح صدر ديك رومي مشوي" if not (is_veg or is_vegan) else "سلطة فاصوليا حمراء"),
+                            ("سلطة تونة خفيفة", "سلطة دجاج مشوي خفيفة" if not (is_veg or is_vegan) else "سلطة عدس وخضار"),
+                        ])
+                    else:
+                        text = _replace_map(text, [
+                            ("Grilled salmon", "Grilled chicken breast" if not (is_veg or is_vegan) else "Roasted chickpeas"),
+                            ("Baked salmon fillet", "Grilled chicken breast" if not (is_veg or is_vegan) else "Herb-roasted lentils"),
+                            ("Baked cod fillet", "Grilled turkey breast" if not (is_veg or is_vegan) else "Steamed lentils"),
+                            ("Pan-seared cod", "Pan-seared chicken thighs" if not (is_veg or is_vegan) else "Sautéed mushrooms"),
+                            ("Seared tuna salad", "Grilled chicken salad" if not (is_veg or is_vegan) else "Mediterranean chickpea salad"),
+                        ])
+
+                return text
+
+            b = _sanitize_meal(b)
+            l = _sanitize_meal(l)
+            d = _sanitize_meal(d)
+            s = _sanitize_meal(s)
 
             cal_suffix = "سعرة" if is_ar else "kcal"
 
@@ -409,11 +609,15 @@ class OfflineProvider:
 
         if is_ar:
             gender_txt = "ذكر" if data['gender'] == 'male' else "أنثى"
+            act_trans = {
+                "sedentary": "خامل", "light": "خفيف", "moderate": "متوسط",
+                "active": "نشط", "very_active": "نشط جداً",
+            }.get(data['activity_level'], data['activity_level'])
             goal_trans = {"lose_weight": "خسارة الوزن", "maintain": "تثبيت الوزن", "gain_muscle": "بناء العضلات"}.get(data['goal'], data['goal'])
             diet_trans = {"regular": "متوازن", "vegetarian": "نباتي", "vegan": "فيجان", "keto": "كيتو"}.get(data['diet_type'], data['diet_type'])
             profile_summary = (
                 f"الملف الصحي: {gender_txt}، {data['age']} عاماً، الوزن: {data['weight_kg']} كجم، الطول: {data['height_cm']} سم. "
-                f"النشاط: {data['activity_level']}، الهدف: {goal_trans}، النمط الغذائي: {diet_trans}."
+                f"النشاط: {act_trans}، الهدف: {goal_trans}، النمط الغذائي: {diet_trans}."
             )
             daily_cals_str = f"{daily_cals} سعرة/اليوم (معدل الأيض الأساسي: {int(bmr)}، الاحتياج الكلي: {int(tdee)})"
             macros_dict = {
@@ -423,9 +627,12 @@ class OfflineProvider:
             }
             disclaimer_txt = "تم إنشاء هذه الخطة عبر محرك NutriAI الذكي السريري (وضع بدون إنترنت). هذه الخطة للإرشاد التغذوي ولا تغني عن استشارة الطبيب المختص."
         else:
+            act_en = data['activity_level'].replace('_', ' ').title()
+            goal_en = data['goal'].replace('_', ' ').title()
+            diet_en = data['diet_type'].replace('_', ' ').title()
             profile_summary = (
                 f"{data['gender'].capitalize()}, {data['age']} years old, {data['weight_kg']} kg, {data['height_cm']} cm. "
-                f"Activity: {data['activity_level']}, Goal: {data['goal']}, Diet: {data['diet_type']}."
+                f"Activity: {act_en}, Goal: {goal_en}, Diet: {diet_en}."
             )
             daily_cals_str = f"{daily_cals} kcal/day (BMR: {int(bmr)} kcal, TDEE: {int(tdee)} kcal)"
             macros_dict = {
@@ -474,8 +681,9 @@ class OfflineProvider:
         fat = macros.get('fat', '60 جم')
         meal_list = plan.get('meal_plan', [])
 
-        # Normalize text for robust matching
-        clean_msg = last_user_msg.replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا').replace('ة', 'ه')
+        # Normalize text (strip Arabic diacritics + normalize alef/teh marbuta)
+        clean_msg = re.sub(r'[\u064B-\u065F\u0670]', '', last_user_msg)
+        clean_msg = clean_msg.replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا').replace('ة', 'ه')
 
         # ── 1. GREETINGS & INTRODUCTIONS ──
         is_greeting = (
@@ -559,10 +767,15 @@ class OfflineProvider:
 
         # ── 5. SPECIFIC FOOD SUBSTITUTIONS (INFORMATIONAL EQUIVALENCES) ──
         is_sub_intent = any(k in clean_msg for k in ['بديل', 'استبدال', 'ابدل', 'بدائل', 'تغيير', 'غير', 'بدل', 'replace', 'substitute'])
-        is_apply_intent = any(w in clean_msg for w in [
-            'في الخطه', 'في الخطة', 'في الجداول', 'في الجدول', 'شيل', 'مش عاوز', 'مش عايز',
-            'بدون', 'احذف', 'اعتمد', 'طبق', 'حدث', 'استبدل', 'بدل'
-        ])
+        is_question_sub = clean_msg.startswith(('what ', 'can i', 'could i', 'how ', 'is ')) or ('?' in clean_msg and not any(w in clean_msg for w in ['استبدل', 'بدل', 'شيل', 'replace', 'swap']))
+        is_apply_intent = (
+            not is_question_sub
+            and any(w in clean_msg for w in [
+                'في الخطه', 'في الخطة', 'في الجداول', 'في الجدول', 'شيل', 'مش عاوز', 'مش عايز',
+                'بدون', 'احذف', 'اعتمد', 'طبق', 'حدث', 'استبدل', 'بدل',
+                'replace', 'swap', 'remove', 'exclude', 'in the plan', 'update plan'
+            ])
+        )
 
         # If user wants to apply changes or modify plan, skip pure informational guides so section 5.5 executes
         if not is_apply_intent:
@@ -897,19 +1110,41 @@ class OfflineProvider:
             else:
                 return "✅ **Plan Updated!** Fish and tuna have been replaced with grilled chicken breast across all 15 days."
 
-        # Rice / Carbs Replacement
-        if any(w in clean_msg for w in ['أرز', 'رز']) and any(w in clean_msg for w in ['استبدل', 'بدل', 'شيل', 'غير', 'مش عاوز', 'بدون', 'احذف']):
-            replace_food_globally('أرز', '200 جم بطاطس أو بطاطا مشوية بالفرن مع رشة زيت زيتون وأعشاب', '220 سعرة (45 جم كارب صحي)', 'lunch')
-            replace_food_globally('رز', '200 جم بطاطس أو بطاطا مشوية بالفرن مع رشة زيت زيتون وأعشاب', '220 سعرة (45 جم كارب صحي)', 'lunch')
+        # Rice / Carbs Replacement (Arabic & English — supports quinoa or baked potato)
+        if any(w in clean_msg for w in ['ارز', 'رز', 'rice']) and any(w in clean_msg for w in ['استبدل', 'بدل', 'شيل', 'غير', 'مش عاوز', 'بدون', 'احذف', 'replace', 'swap', 'substitute', 'change', 'without']):
+            wants_quinoa = any(q in clean_msg for q in ['كينوا', 'quinoa'])
+            updated_days = 0
+            for d in meal_list:
+                meals = d.get('meals', {})
+                for m_t in ['lunch', 'dinner', 'breakfast']:
+                    m_item = meals.get(m_t, {})
+                    m_text = m_item.get('meal', '')
+                    if any(k in m_text.lower() for k in ['أرز', 'ارز', 'رز', 'rice']):
+                        if wants_quinoa:
+                            new_text = re.sub(r'كينوا\s+أو\s+(?:أرز\s+(?:بني|بسمتي)|أرز)', 'كينوا مطهوة', m_text)
+                            new_text = re.sub(r'(?:أرز|ارز)(?:\s+(?:بني|بسمتي))?', 'كينوا مطهوة', new_text)
+                            new_text = re.sub(r'(?:(?<=^)|(?<=[\s،.]))رز(?=$|[\s،.])', 'كينوا مطهوة', new_text)
+                            new_text = re.sub(r'\b(?:brown|wild|white)?\s*rice\b', 'cooked quinoa', new_text, flags=re.I)
+                            new_text = re.sub(r'\s{2,}', ' ', new_text).strip()
+                            note_txt = 'تم استبدال الأرز بالكينوا بناءً على طلبك' if is_ar else 'Updated: Rice replaced with quinoa'
+                        else:
+                            new_text = re.sub(r'أرز\s*(?:بني|بسمتي)?|ارز\s*(?:بني|بسمتي)?', 'بطاطس مشوية بالفرن', m_text)
+                            new_text = re.sub(r'\b(?:brown|wild|white)?\s*rice\b', 'baked sweet potato', new_text, flags=re.I)
+                            note_txt = 'تم استبدال الأرز بالبطاطس بناءً على طلبك' if is_ar else 'Updated: Rice replaced with baked potato'
+                        m_item['meal'] = new_text
+                        m_item['notes'] = note_txt
+                        updated_days += 1
+
+            target_ar = "الكينوا المطهوة" if wants_quinoa else "البطاطس أو البطاطا المشوية"
+            target_en = "cooked quinoa" if wants_quinoa else "baked potato/sweet potato"
             if is_ar:
                 return (
-                    "✅ **تم تحديث خطتك وجداولك الغذائية بنجاح!**\n\n"
-                    "تم استبدال الأرز في وجبات الغداء بـ:\n"
-                    "• **الكارب الصحي المعتمد:** 200 جم بطاطس أو بطاطا مشوية بالفرن (ألياف أعلى ومؤشر جلايسيمي ممتاز).\n\n"
-                    "🎉 **أصبحت جداول الخطة في الموقع وملف الـ PDF الرسمي محدثة بالكامل الآن!**"
+                    f"✅ **تم تحديث خطتك وجداولك الغذائية بنجاح ({updated_days} وجبة)!**\n\n"
+                    f"تم استبدال الأرز في جداولك بـ **{target_ar}** (ألياف أعلى ومؤشر جلايسيمي أفضل).\n\n"
+                    f"🎉 **أصبحت جداول الخطة في الموقع وملف الـ PDF الرسمي محدثة بالكامل الآن!**"
                 )
             else:
-                return "✅ **Plan Updated!** Rice has been replaced with 200g baked potato/sweet potato across all 15 days."
+                return f"✅ **Plan Updated ({updated_days} meals)!** Rice has been replaced with **{target_en}** across your 15-day meal plan."
 
         # ── Case D: Generic Update Request (e.g. 'حدث الخطة والجداول') ──
         is_generic_update = any(p in clean_msg for p in ['حدث الخطه', 'حدث الجداول', 'تحديث الخطه', 'تحديث الجداول', 'تحديث الخطه والجداول', 'حدث الخطه والجداول'])

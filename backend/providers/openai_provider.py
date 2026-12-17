@@ -143,17 +143,33 @@ class OpenAIProvider:
         self,
         messages:    List[Dict[str, str]],
         temperature: float = 0.7,
-        max_tokens:  int   = 1024,
+        max_tokens:  int   = 3072,
         model:       Optional[str] = None,
+        diet_plan:   Optional[Dict] = None,
     ) -> str:
         """
         Multi-turn call: full conversation history → next assistant reply.
         messages format: [ {"role": "user/assistant/system", "content": "..."} ]
         Returns raw text string.
         """
+        payload_messages = list(messages)
+        if diet_plan:
+            summary = (
+                f"\n[Active Plan Context] Daily Calories: {diet_plan.get('daily_calories', '')}; "
+                f"Macros: {diet_plan.get('macros', {})}; "
+                f"Summary: {diet_plan.get('user_profile_summary', '')}"
+            )
+            if payload_messages and payload_messages[0].get("role") == "system":
+                payload_messages[0] = {
+                    "role": "system",
+                    "content": payload_messages[0].get("content", "") + summary,
+                }
+            else:
+                payload_messages.insert(0, {"role": "system", "content": summary.strip()})
+
         payload = {
             "model":       model or self.model,
-            "messages":    messages,
+            "messages":    payload_messages,
             "temperature": temperature,
             "max_tokens":  max_tokens,
         }

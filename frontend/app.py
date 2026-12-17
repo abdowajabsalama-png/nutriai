@@ -3,7 +3,11 @@ NutriAI - Streamlit Frontend
 Bilingual (Arabic / English) with Dark / Light Mode, Clean UI, and Real PDF Export
 """
 
+import re
+import html
+import markdown as md_lib
 import streamlit as st
+import streamlit.components.v1 as components
 import requests
 import json
 from datetime import datetime
@@ -37,6 +41,15 @@ T = {
         "create_account": "إنشاء الحساب ←",
         "login_success": "تم تسجيل الدخول بنجاح!",
         "account_created": "تم إنشاء الحساب بنجاح! يرجى تسجيل الدخول.",
+        "otp_title": "تفعيل البريد الإلكتروني (OTP)",
+        "otp_prompt": "أدخل رمز التحقق المكون من 6 أرقام المرسل إلى بريدك الإلكتروني:",
+        "otp_code": "رمز التحقق (6 أرقام)",
+        "verify_otp_btn": "تفعيل الحساب والدخول ←",
+        "resend_otp_btn": "إعادة إرسال الرمز",
+        "back_to_reg_btn": "رجوع",
+        "otp_sent_smtp": "تم إرسال رمز التفعيل إلى بريدك الإلكتروني:",
+        "otp_sent_demo": "لم يُرسل بريد؛ رمز التفعيل المحلي للتجربة:",
+        "otp_verified_ok": "تم تفعيل الحساب وتسجيل الدخول بنجاح!",
         "fill_all": "يرجى ملء جميع الحقول المطلوبة.",
         "theme": "المظهر / Theme",
         "dark": "🌙 الوضع الليلي (Dark)",
@@ -108,6 +121,7 @@ T = {
         "no_plan": "لا توجد خطة محملة لهذه الجلسة.",
         "back_to_form": "← إنشاء خطة جديدة",
         "download_pdf": "📄 تحميل الخطة كملف PDF رسمي (15 يوماً)",
+        "choose_options": "اختر من القائمة...",
     },
     "en": {
         "tagline": "Personalized Clinical Nutrition",
@@ -120,6 +134,15 @@ T = {
         "create_account": "Create Account →",
         "login_success": "Logged in successfully!",
         "account_created": "Account created! Please login.",
+        "otp_title": "Email Verification (OTP)",
+        "otp_prompt": "Enter the 6-digit verification code sent to your email:",
+        "otp_code": "Verification Code (6 digits)",
+        "verify_otp_btn": "Verify & Login →",
+        "resend_otp_btn": "Resend Code",
+        "back_to_reg_btn": "Back",
+        "otp_sent_smtp": "Verification code sent to your email:",
+        "otp_sent_demo": "No email was sent; local demo verification code:",
+        "otp_verified_ok": "Account verified and logged in!",
         "fill_all": "Please fill all fields.",
         "theme": "Theme / المظهر",
         "dark": "🌙 Dark Mode",
@@ -191,6 +214,7 @@ T = {
         "no_plan": "No meal plan loaded for this session.",
         "back_to_form": "← Create New Plan",
         "download_pdf": "📄 Download Official Meal Plan (PDF)",
+        "choose_options": "Choose options...",
     }
 }
 
@@ -211,28 +235,30 @@ def inject_styles(theme: str, lang: str):
         bg_sidebar    = "#13191a"
         bg_card       = "#13191a"
         bg_day        = "#111a11"
-        bg_input      = "#13191a"
-        text_color    = "#e8e8e0"
-        label_color   = "#d8e4d8"
-        text_muted    = "#7a9a7a"
-        border_color  = "#1e3a1e"
+        bg_input      = "#1b2426"
+        input_border  = "#2f5a38"
+        text_color    = "#f1f5f9"
+        label_color   = "#e2e8f0"
+        text_muted    = "#94a3b8"
+        border_color  = "#243b2a"
         accent_color  = "#a8d5a2"
-        badge_cal     = "#4a7a4a"
+        badge_cal     = "#86efac"
         chat_user_bg  = "#1a2e1a"
         chat_user_brd = "#2a4a2a"
-        chat_user_txt = "#d0e8d0"
+        chat_user_txt = "#e2f5e2"
         chat_bot_bg   = "#131a13"
-        chat_bot_brd  = "#1e2e1e"
-        chat_bot_txt  = "#b0c8b0"
+        chat_bot_brd  = "#243b2a"
+        chat_bot_txt  = "#e2ece2"
         disc_bg       = "#1a1510"
         disc_brd      = "#3a2a10"
-        disc_txt      = "#8a7a50"
+        disc_txt      = "#c8b27c"
     else:
         bg_main       = "#f8faf8"
         bg_sidebar    = "#ffffff"
         bg_card       = "#ffffff"
         bg_day        = "#ffffff"
         bg_input      = "#ffffff"
+        input_border  = "#cbd5e1"
         text_color    = "#111827"
         label_color   = "#111827"
         text_muted    = "#374151"
@@ -285,35 +311,82 @@ def inject_styles(theme: str, lang: str):
     muted_text = "#64748b" if is_dark else "#94a3b8"
 
     lang_ar_color = active_green if is_ar else muted_text
-    lang_ar_opacity = "1" if is_ar else "0.45"
+    lang_ar_opacity = "1" if is_ar else "0.7"
     lang_ar_weight = "700" if is_ar else "500"
 
     lang_en_color = active_green if not is_ar else muted_text
-    lang_en_opacity = "1" if not is_ar else "0.45"
+    lang_en_opacity = "1" if not is_ar else "0.7"
     lang_en_weight = "700" if not is_ar else "500"
 
-    sun_opacity = "1" if not is_dark else "0.4"
-    sun_transform = "scale(1.15)" if not is_dark else "scale(0.85)"
-    sun_filter = "drop-shadow(0 0 4px rgba(245, 158, 11, 0.6))" if not is_dark else "none"
+    sun_opacity = "1" if not is_dark else "0.7"
+    sun_transform = "scale(1.1)" if not is_dark else "scale(0.95)"
+    sun_filter = "drop-shadow(0 0 4px rgba(245, 158, 11, 0.55))" if not is_dark else "none"
 
-    moon_opacity = "1" if is_dark else "0.4"
-    moon_transform = "scale(1.15)" if is_dark else "scale(0.85)"
-    moon_filter = "drop-shadow(0 0 4px rgba(96, 165, 250, 0.6))" if is_dark else "none"
+    moon_opacity = "1" if is_dark else "0.7"
+    moon_transform = "scale(1.1)" if is_dark else "scale(0.95)"
+    moon_filter = "drop-shadow(0 0 4px rgba(96, 165, 250, 0.55))" if is_dark else "none"
 
-    css = f"""
-    <style>
-    @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&family=DM+Sans:wght@300;400;500;700&family=Playfair+Display:wght@600;700&display=swap');
+    font_stack = (
+        '"IBM Plex Sans Arabic", "Tajawal", "Segoe UI", Tahoma, Arial, sans-serif'
+        if is_ar
+        else '"Plus Jakarta Sans", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif'
+    )
 
-    html, body, [class*="css"], [data-testid="stAppViewContainer"], [data-testid="stSidebar"] {{
-        font-family: {'"Cairo", ' if is_ar else ''}'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    css = f"""<style>
+    @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&family=Tajawal:wght@400;500;700&display=swap');
+
+    html, body, [data-testid="stAppViewContainer"], [data-testid="stSidebar"], [data-testid="stMain"] {{
+        font-family: {font_stack} !important;
+        font-size: 16px;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        text-rendering: optimizeLegibility;
+        font-feature-settings: "kern" 1, "liga" 1;
         background-color: {bg_main};
         color: {text_color};
         direction: {direction};
         text-align: {text_align};
     }}
+    body, p, label, input, textarea, select, button, li, td, th,
+    h1, h2, h3, h4,
+    [data-testid="stMarkdownContainer"] p,
+    [data-testid="stMarkdownContainer"] span,
+    [data-testid="stMarkdownContainer"] div,
+    [data-testid="stMarkdownContainer"] li,
+    [data-testid="stWidgetLabel"] *,
+    [data-baseweb="select"] *,
+    [data-baseweb="menu"] *,
+    [data-baseweb="popover"] *,
+    [data-tag] *,
+    [role="tooltip"] * {{
+        font-family: {font_stack} !important;
+    }}
+    [data-testid="stIconMaterial"], .material-icons, .material-symbols-rounded, .material-symbols-outlined {{
+        font-family: "Material Symbols Rounded", "Material Icons", sans-serif !important;
+    }}
+    code, pre, kbd {{
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+    }}
 
     #MainMenu, footer, header {{ visibility: hidden; }}
     .block-container {{ padding-top: 1.5rem; }}
+
+    /* Keep checkbox labels readable in narrow RTL columns. */
+    div[data-testid="stCheckbox"]:not(:has(input[role="switch"])) {{
+        width: 100% !important;
+    }}
+    div[data-testid="stCheckbox"]:not(:has(input[role="switch"])) label {{
+        width: 100% !important;
+        min-width: 0 !important;
+        white-space: normal !important;
+        overflow-wrap: anywhere !important;
+        align-items: flex-start !important;
+        gap: 0.45rem !important;
+    }}
+    div[data-testid="stCheckbox"]:not(:has(input[role="switch"])) label > div:first-child {{
+        flex: 0 0 auto !important;
+        margin-top: 0.15rem !important;
+    }}
 
     /* ── Hide 'Press Enter to apply' helper instructions completely ── */
     div[data-testid="InputInstructions"],
@@ -340,7 +413,7 @@ def inject_styles(theme: str, lang: str):
     }}
     [data-testid="stSidebar"] .block-container {{ padding: 1.5rem 1rem; }}
 
-    /* ── High-Specificity Labels Fix for Light & Dark Mode ── */
+    /* ── High-Specificity Labels & Crisp Typography for Light & Dark Mode ── */
     label,
     [data-testid="stWidgetLabel"] label,
     [data-testid="stWidgetLabel"] p,
@@ -356,28 +429,58 @@ def inject_styles(theme: str, lang: str):
     .stTabs [data-baseweb="tab"],
     .stTabs [data-baseweb="tab"] span,
     .stTabs [data-baseweb="tab"] p,
-    div[data-testid="stMarkdownContainer"] p,
-    div[data-testid="stMarkdownContainer"] span,
     div[data-testid="stMarkdownContainer"] h1,
     div[data-testid="stMarkdownContainer"] h2,
     div[data-testid="stMarkdownContainer"] h3,
-    div[data-testid="stMarkdownContainer"] h4,
+    div[data-testid="stMarkdownContainer"] h4 {{
+        color: {label_color} !important;
+        font-family: {font_stack} !important;
+        font-weight: 600 !important;
+        letter-spacing: {'0px' if is_ar else '-0.01em'} !important;
+        line-height: 1.55 !important;
+    }}
+    [data-testid="stWidgetLabel"] p,
+    .stTabs [data-baseweb="tab"] p {{
+        font-size: 0.98rem !important;
+    }}
+    div[data-testid="stMarkdownContainer"] h1 {{ font-size: 1.85rem !important; }}
+    div[data-testid="stMarkdownContainer"] h2 {{ font-size: 1.5rem !important; }}
+    div[data-testid="stMarkdownContainer"] h3 {{ font-size: 1.24rem !important; }}
+    div[data-testid="stMarkdownContainer"] h4 {{ font-size: 1.08rem !important; }}
+    div[data-testid="stMarkdownContainer"] p,
+    div[data-testid="stMarkdownContainer"] span,
+    div[data-testid="stMarkdownContainer"] li,
     div[data-testid="stCaptionContainer"] p {{
         color: {label_color} !important;
-        font-weight: 600 !important;
+        font-family: {font_stack} !important;
+        font-size: 0.98rem;
+        font-weight: 400;
+        line-height: 1.75;
     }}
 
-    /* ── Inputs Styling & Wrappers (Prevent dark background when typing) ── */
+    /* ── Toggle Row Labels: allow inline color/weight to win ── */
+    div[data-testid="stMarkdownContainer"] p[style*="font-weight"] {{
+        color: unset !important;
+        font-weight: unset !important;
+    }}
+
+    /* ── Inputs Styling & Wrappers (High contrast in both Dark & Light Mode) ── */
     div[data-baseweb="input"],
     div[data-baseweb="base-input"],
-    div[data-baseweb="textarea"],
+    div[data-baseweb="textarea"] {{
+        background-color: {bg_input} !important;
+        border: 1.5px solid {input_border} !important;
+        color: {text_color} !important;
+        border-radius: 8px !important;
+    }}
+
     .stTextInput > div > div,
     .stNumberInput > div > div,
     .stTextArea > div > div {{
         background-color: {bg_input} !important;
-        border-color: {border_color} !important;
+        border-color: {input_border} !important;
         color: {text_color} !important;
-        border-radius: 6px !important;
+        border-radius: 8px !important;
     }}
 
     .stTextInput input,
@@ -385,22 +488,335 @@ def inject_styles(theme: str, lang: str):
     .stTextArea textarea,
     .stSelectbox select,
     div[data-baseweb="select"],
-    div[data-baseweb="select"] > div {{
+    div[data-baseweb="select"] > div,
+    [data-testid="stSelectbox"] div[data-baseweb="select"] > div,
+    [data-testid="stMultiSelect"] div[data-baseweb="select"] > div {{
         background-color: {bg_input} !important;
-        border: 1.5px solid {border_color} !important;
+        border: 1.5px solid {input_border} !important;
         color: {text_color} !important;
         -webkit-text-fill-color: {text_color} !important;
-        border-radius: 6px !important;
+        caret-color: {text_color} !important;
+        border-radius: 8px !important;
+        font-family: {font_stack} !important;
+        font-size: 0.98rem !important;
+        font-weight: 500 !important;
         text-align: {text_align} !important;
         direction: {direction} !important;
+    }}
+
+    /* Streamlit's current select widgets render as React Aria comboboxes.
+       Style the actual control so it does not fall back to a white browser button. */
+    [data-testid="stSelectbox"] [role="combobox"],
+    [data-testid="stMultiSelect"] [role="combobox"],
+    [data-testid="stSelectSlider"] [role="combobox"] {{
+        box-sizing: border-box !important;
+        min-height: 40px !important;
+        background: {bg_input} !important;
+        background-color: {bg_input} !important;
+        color: {text_color} !important;
+        -webkit-text-fill-color: {text_color} !important;
+        border: 1.5px solid {input_border} !important;
+        border-radius: 8px !important;
+        box-shadow: none !important;
+        font-family: {font_stack} !important;
+        font-size: 0.98rem !important;
+        font-weight: 500 !important;
+        text-align: {text_align} !important;
+        direction: {direction} !important;
+    }}
+    [data-testid="stSelectbox"] div:has(> [role="combobox"]),
+    [data-testid="stMultiSelect"] div:has(> [role="combobox"]),
+    [data-testid="stSelectSlider"] div:has(> [role="combobox"]) {{
+        box-sizing: border-box !important;
+        background: {bg_input} !important;
+        background-color: {bg_input} !important;
+        border: 1.5px solid {input_border} !important;
+        border-radius: 8px !important;
+        box-shadow: none !important;
+    }}
+    [data-testid="stSelectbox"] > div:has([role="combobox"]),
+    [data-testid="stMultiSelect"] > div:has([role="combobox"]),
+    [data-testid="stSelectSlider"] > div:has([role="combobox"]) {{
+        background: {bg_input} !important;
+        background-color: {bg_input} !important;
+        border: 1.5px solid {input_border} !important;
+        border-radius: 8px !important;
+        box-shadow: none !important;
+    }}
+    [data-testid="stSelectbox"] div:has([role="combobox"]),
+    [data-testid="stMultiSelect"] div:has([role="combobox"]),
+    [data-testid="stSelectSlider"] div:has([role="combobox"]) {{
+        background-color: {bg_input} !important;
+        border-color: {input_border} !important;
+        box-shadow: none !important;
+    }}
+    /* Keep the multiselect surface dark without painting its label and outer layout wrappers. */
+    [data-testid="stMultiSelect"] [role="combobox"],
+    [data-testid="stMultiSelect"] [role="combobox"] > div,
+    [data-testid="stMultiSelect"] [data-baseweb="select"],
+    [data-testid="stMultiSelect"] [data-baseweb="select"] > div {{
+        background-color: {bg_input} !important;
+        border-color: {input_border} !important;
+        box-shadow: none !important;
+    }}
+    [data-testid="stSelectbox"] [role="combobox"],
+    [data-testid="stMultiSelect"] [role="combobox"],
+    [data-testid="stSelectSlider"] [role="combobox"] {{
+        border: 0 !important;
+        border-radius: 0 !important;
+    }}
+    /* The arrow/disclosure area is a separate control, excluding tag remove buttons. */
+    [data-testid="stSelectbox"] button,
+    [data-testid="stMultiSelect"] button:not([data-tag] button):not([data-baseweb="tag"] button),
+    [data-testid="stSelectSlider"] button,
+    [data-testid="stSelectbox"] [role="button"],
+    [data-testid="stMultiSelect"] [role="button"]:not([data-tag] [role="button"]):not([data-tag]):not([data-baseweb="tag"] [role="button"]):not([data-baseweb="tag"]),
+    [data-testid="stSelectSlider"] [role="button"] {{
+        background: {bg_input} !important;
+        background-color: {bg_input} !important;
+        border: 0 !important;
+        color: {text_color} !important;
+        -webkit-text-fill-color: {text_color} !important;
+        box-shadow: none !important;
+    }}
+    [data-testid="stSelectbox"] [role="combobox"] *,
+    [data-testid="stMultiSelect"] [role="combobox"] *,
+    [data-testid="stSelectSlider"] [role="combobox"] * {{
+        color: {text_color} !important;
+        -webkit-text-fill-color: {text_color} !important;
+    }}
+    [data-testid="stSelectbox"] [role="combobox"] svg,
+    [data-testid="stMultiSelect"] [role="combobox"] svg,
+    [data-testid="stSelectSlider"] [role="combobox"] svg {{
+        fill: {text_color} !important;
+        stroke: {text_color} !important;
+    }}
+    [data-testid="stSelectbox"] [role="combobox"]:focus-visible,
+    [data-testid="stMultiSelect"] [role="combobox"]:focus-visible,
+    [data-testid="stSelectSlider"] [role="combobox"]:focus-visible {{
+        outline: 2px solid #16a34a !important;
+        outline-offset: 1px !important;
+    }}
+
+    /* Keep every text entry field, including the chat form, on one seamless surface. */
+    [data-testid="stTextInput"] [data-baseweb="input"],
+    [data-testid="stNumberInput"] [data-baseweb="input"],
+    [data-testid="stTextArea"] [data-baseweb="textarea"] {{
+        box-sizing: border-box !important;
+        background: {bg_input} !important;
+        background-color: {bg_input} !important;
+        border: 1.5px solid {input_border} !important;
+        border-radius: 8px !important;
+        box-shadow: none !important;
+    }}
+    [data-testid="stTextInput"] input,
+    [data-testid="stNumberInput"] input {{
+        box-sizing: border-box !important;
+        background: transparent !important;
+        border: 0 !important;
+        box-shadow: none !important;
+        color: {text_color} !important;
+        -webkit-text-fill-color: {text_color} !important;
+        caret-color: {text_color} !important;
+        text-align: {text_align} !important;
+        direction: {direction} !important;
+    }}
+    [data-testid="stTextArea"] textarea,
+    [data-testid="stTextAreaInput"],
+    textarea {{
+        box-sizing: border-box !important;
+        background: {bg_input} !important;
+        border: 1.5px solid {input_border} !important;
+        border-radius: 8px !important;
+        box-shadow: none !important;
+        color: {text_color} !important;
+        -webkit-text-fill-color: {text_color} !important;
+        caret-color: {text_color} !important;
+        text-align: {text_align} !important;
+        direction: {direction} !important;
+    }}
+
+    [role="listbox"],
+    [role="option"] {{
+        background-color: {bg_input} !important;
+        color: {text_color} !important;
+        -webkit-text-fill-color: {text_color} !important;
+    }}
+    [role="option"][aria-selected="true"],
+    [role="option"][data-focused="true"] {{
+        background-color: {'#2a4a2a' if is_dark else '#e2e8f0'} !important;
+    }}
+
+    [data-testid="stSelectbox"] div[data-baseweb="select"] > div > div,
+    [data-testid="stMultiSelect"] div[data-baseweb="select"] > div > div {{
+        background-color: {bg_input} !important;
+        border: none !important;
+        color: {text_color} !important;
+        -webkit-text-fill-color: {text_color} !important;
+    }}
+
+    /* Inner text inside inputs, selectboxes, and multiselects */
+    div[data-baseweb="input"] input,
+    div[data-baseweb="base-input"] input {{
+        border: none !important;
+        background-color: transparent !important;
+        color: {text_color} !important;
+        -webkit-text-fill-color: {text_color} !important;
+        caret-color: {text_color} !important;
+    }}
+    div[data-baseweb="textarea"] textarea {{
+        border: none !important;
+        background-color: {bg_input} !important;
+        color: {text_color} !important;
+        -webkit-text-fill-color: {text_color} !important;
+        caret-color: {text_color} !important;
+        text-align: {text_align} !important;
+        direction: {direction} !important;
+    }}
+    div[data-baseweb="select"] span,
+    div[data-baseweb="select"] input {{
+        color: {text_color} !important;
+        -webkit-text-fill-color: {text_color} !important;
+    }}
+    div[data-baseweb="select"] svg {{
+        fill: {text_color} !important;
+        color: {text_color} !important;
+    }}
+
+    /* Placeholder visibility in both themes */
+    input::placeholder,
+    textarea::placeholder {{
+        color: {'#94a3b8' if is_dark else '#64748b'} !important;
+        -webkit-text-fill-color: {'#94a3b8' if is_dark else '#64748b'} !important;
+        opacity: 1 !important;
+    }}
+
+    /* Prevent browser autofill from turning input white with light text */
+    input:-webkit-autofill,
+    input:-webkit-autofill:hover,
+    input:-webkit-autofill:focus,
+    textarea:-webkit-autofill {{
+        -webkit-box-shadow: 0 0 0 1000px {bg_input} inset !important;
+        -webkit-text-fill-color: {text_color} !important;
+        caret-color: {text_color} !important;
+        transition: background-color 5000s ease-in-out 0s;
     }}
 
     /* Focus state */
     div[data-baseweb="input"]:focus-within,
     div[data-baseweb="base-input"]:focus-within,
-    div[data-baseweb="textarea"]:focus-within {{
+    div[data-baseweb="textarea"]:focus-within,
+    div[data-baseweb="select"] > div:focus-within {{
         border-color: #16a34a !important;
         box-shadow: 0 0 0 1px #16a34a !important;
+    }}
+
+    /* Streamlit native alerts (st.info / st.warning / st.error / st.success) & toasts contrast */
+    .stAlert,
+    div[data-testid="stAlert"],
+    div[data-testid="stAlertContainer"],
+    div[data-testid="stAlert"] div[role="alert"],
+    div[data-testid="stAlert"] div[role="status"],
+    div[data-testid="stNotification"],
+    div[data-baseweb="notification"],
+    div[data-testid="stToast"] {{
+        background: {bg_input} !important;
+        background-color: {bg_input} !important;
+        border: 1.5px solid {input_border} !important;
+        color: {text_color} !important;
+        border-radius: 8px !important;
+    }}
+    div[data-testid="stAlert"] {{
+        background: transparent !important;
+        background-color: transparent !important;
+        border: none !important;
+    }}
+    div[data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]),
+    div[data-testid="stAlert"]:has([data-testid="stAlertContentError"]) div[data-testid="stAlertContainer"] {{
+        background: {'#2b1417' if is_dark else '#fef2f2'} !important;
+        background-color: {'#2b1417' if is_dark else '#fef2f2'} !important;
+        border: 1.5px solid {'#ef4444' if is_dark else '#f87171'} !important;
+    }}
+    div[data-testid="stAlertContainer"] > div,
+    div[data-testid="stAlertContentError"],
+    div[data-testid="stAlertContentInfo"],
+    div[data-testid="stAlertContentSuccess"],
+    div[data-testid="stAlertContentWarning"] {{
+        background: transparent !important;
+        background-color: transparent !important;
+        border: none !important;
+    }}
+    div[data-testid="stAlert"] *,
+    div[data-testid="stAlertContainer"] *,
+    div[data-testid="stNotification"] *,
+    div[data-baseweb="notification"] *,
+    div[data-testid="stToast"] * {{
+        color: {text_color} !important;
+        -webkit-text-fill-color: {text_color} !important;
+    }}
+    div[data-testid="stAlertDynamicIcon"],
+    div[data-testid="stAlertDynamicIcon"] * {{
+        color: inherit !important;
+        -webkit-text-fill-color: initial !important;
+    }}
+
+    /* ── Validation Error Tooltips & Hover Tooltips (Dark & Light Mode) ── */
+    div[data-baseweb="tooltip"],
+    div[data-baseweb="tooltip"] > div,
+    div[role="tooltip"],
+    div[role="tooltip"] > div,
+    div[data-baseweb="popover"]:has([data-testid="stTooltipContent"]),
+    div[data-baseweb="popover"]:has(.stTooltipContent),
+    [data-testid="stTooltipContent"],
+    .stTooltipContent {{
+        background: {bg_input} !important;
+        background-color: {bg_input} !important;
+        color: {text_color} !important;
+        -webkit-text-fill-color: {text_color} !important;
+        border: 1.5px solid {input_border} !important;
+        border-radius: 8px !important;
+        box-shadow: {'0 10px 26px rgba(0, 0, 0, 0.6)' if is_dark else '0 6px 18px rgba(15, 23, 42, 0.14)'} !important;
+        font-family: {font_stack} !important;
+        font-size: 0.92rem !important;
+        line-height: 1.55 !important;
+    }}
+    div[data-baseweb="tooltip"] *,
+    div[role="tooltip"] *,
+    [data-testid="stTooltipContent"] *,
+    .stTooltipContent * {{
+        color: {text_color} !important;
+        -webkit-text-fill-color: {text_color} !important;
+        font-family: {font_stack} !important;
+    }}
+    [data-testid="stTooltipErrorContent"],
+    .stTooltipErrorContent,
+    div[data-baseweb="tooltip"]:has([data-testid="stTooltipErrorContent"]),
+    div[data-baseweb="tooltip"]:has(.stTooltipErrorContent),
+    div[role="tooltip"]:has([data-testid="stTooltipErrorContent"]),
+    div[role="tooltip"]:has(.stTooltipErrorContent),
+    div[data-baseweb="popover"]:has([data-testid="stTooltipErrorContent"]),
+    div[data-baseweb="popover"]:has(.stTooltipErrorContent) {{
+        background: {'#2b1417' if is_dark else '#fef2f2'} !important;
+        background-color: {'#2b1417' if is_dark else '#fef2f2'} !important;
+        color: {'#fee2e2' if is_dark else '#7f1d1d'} !important;
+        -webkit-text-fill-color: {'#fee2e2' if is_dark else '#7f1d1d'} !important;
+        border: 1.5px solid {'#ef4444' if is_dark else '#f87171'} !important;
+        border-radius: 8px !important;
+    }}
+    [data-testid="stTooltipErrorContent"] *,
+    .stTooltipErrorContent *,
+    div[role="tooltip"]:has([data-testid="stTooltipErrorContent"]) *,
+    div[role="tooltip"]:has(.stTooltipErrorContent) * {{
+        background: transparent !important;
+        background-color: transparent !important;
+        color: {'#fee2e2' if is_dark else '#7f1d1d'} !important;
+        -webkit-text-fill-color: {'#fee2e2' if is_dark else '#7f1d1d'} !important;
+        font-weight: 600 !important;
+    }}
+    div[data-baseweb="tooltip"] [data-popper-arrow],
+    div[data-baseweb="tooltip"] [data-popper-arrow]::before {{
+        background: {'#2b1417' if is_dark else '#fef2f2'} !important;
+        background-color: {'#2b1417' if is_dark else '#fef2f2'} !important;
     }}
 
     /* ── Password Field & Visibility Eye Toggle Fix ── */
@@ -470,19 +886,23 @@ def inject_styles(theme: str, lang: str):
         background-color: transparent !important;
     }}
     div[data-baseweb="checkbox"]:not(:has(input[role="switch"])) > div:first-child,
-    div[data-baseweb="checkbox"]:not(:has(input[role="switch"])) span:first-child {{
-        background-color: {'#1e293b' if is_dark else '#ffffff'} !important;
+    div[data-baseweb="checkbox"]:not(:has(input[role="switch"])) span:first-child,
+    label[data-baseweb="checkbox"]:not(:has(input[role="switch"])) > span:first-child,
+    label[data-baseweb="checkbox"]:not(:has(input[role="switch"])) > div:first-child {{
+        background-color: {'#1b2426' if is_dark else '#ffffff'} !important;
         border: 2px solid {'#4ade80' if is_dark else '#cbd5e1'} !important;
         border-radius: 4px !important;
     }}
     div[data-baseweb="checkbox"]:not(:has(input[role="switch"])):hover > div:first-child,
-    div[data-baseweb="checkbox"]:not(:has(input[role="switch"])):hover span:first-child {{
+    div[data-baseweb="checkbox"]:not(:has(input[role="switch"])):hover span:first-child,
+    label[data-baseweb="checkbox"]:not(:has(input[role="switch"])):hover > span:first-child {{
         border-color: #16a34a !important;
     }}
     div[data-baseweb="checkbox"]:not(:has(input[role="switch"])) input:checked + div,
     div[data-baseweb="checkbox"]:not(:has(input[role="switch"])) input:checked ~ div,
     div[data-baseweb="checkbox"]:not(:has(input[role="switch"])) input:checked + span,
-    div[data-baseweb="checkbox"]:not(:has(input[role="switch"])) input:checked ~ span {{
+    div[data-baseweb="checkbox"]:not(:has(input[role="switch"])) input:checked ~ span,
+    label[data-baseweb="checkbox"]:not(:has(input[role="switch"])):has(input:checked) > span:first-child {{
         background-color: #16a34a !important;
         border-color: #16a34a !important;
     }}
@@ -498,46 +918,104 @@ def inject_styles(theme: str, lang: str):
         background-color: {bg_day} !important;
     }}
 
-    /* Multiselect tags */
+    /* Multiselect tags (Streamlit 1.67 uses [data-tag], older versions use [data-baseweb="tag"]) */
+    [data-testid="stMultiSelect"] [data-tag],
     [data-baseweb="tag"] {{
-        background-color: {'#2a4a2a' if is_dark else '#e2e8f0'} !important;
-        color: {'#d0e8d0' if is_dark else '#1e293b'} !important;
-        border-radius: 4px !important;
+        background-color: {'#15803d' if is_dark else '#e2e8f0'} !important;
+        color: {'#ffffff' if is_dark else '#1e293b'} !important;
+        border-radius: 6px !important;
+        padding: 4px 10px !important;
+        gap: 6px !important;
+        max-width: none !important;
+        font-size: 0.92rem !important;
+        font-weight: 500 !important;
+        border: none !important;
+    }}
+    [data-testid="stMultiSelect"] [data-tag] span,
+    [data-testid="stMultiSelect"] [data-tag] button,
+    [data-testid="stMultiSelect"] [data-tag] [role="button"],
+    [data-testid="stMultiSelect"] [data-tag] [role="presentation"],
+    [data-baseweb="tag"] span,
+    [data-baseweb="tag"] button,
+    [data-baseweb="tag"] [role="button"],
+    [data-baseweb="tag"] [role="presentation"] {{
+        background: transparent !important;
+        background-color: transparent !important;
+        border: none !important;
+        box-shadow: none !important;
+        color: {'#ffffff' if is_dark else '#1e293b'} !important;
+        -webkit-text-fill-color: {'#ffffff' if is_dark else '#1e293b'} !important;
+        max-width: none !important;
+        overflow: visible !important;
+        padding: 0 !important;
+        min-width: 0 !important;
+        width: auto !important;
+        height: auto !important;
+    }}
+    [data-testid="stMultiSelect"] [data-tag] button,
+    [data-baseweb="tag"] [role="presentation"],
+    [data-baseweb="tag"] button {{
+        margin-inline-start: 4px !important;
+        flex-shrink: 0 !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+    }}
+    [data-testid="stMultiSelect"] [data-tag] svg,
+    [data-baseweb="tag"] svg {{
+        fill: none !important;
+        stroke: {'#ffffff' if is_dark else '#1e293b'} !important;
+        color: {'#ffffff' if is_dark else '#1e293b'} !important;
+    }}
+    [data-baseweb="tag"] svg {{
+        fill: {'#ffffff' if is_dark else '#1e293b'} !important;
     }}
 
     .nutriai-logo {{
-        font-family: {'"Cairo", ' if is_ar else ''}'Playfair Display', Georgia, serif;
-        font-size: 1.8rem;
+        font-family: {font_stack} !important;
+        font-size: 2.05rem;
         font-weight: 700;
         color: {accent_color};
-        margin-bottom: 0.2rem;
+        margin-bottom: 0.25rem;
+        letter-spacing: {'0px' if is_ar else '-0.02em'};
     }}
     .nutriai-tagline {{
-        font-size: 0.78rem;
+        font-family: {font_stack} !important;
+        font-size: 0.92rem;
         color: {text_muted};
-        letter-spacing: {'0.5px' if is_ar else '2px'};
+        letter-spacing: {'0.2px' if is_ar else '1.4px'};
         text-transform: {'none' if is_ar else 'uppercase'};
         margin-bottom: 1.2rem;
     }}
 
     .section-header {{
-        font-family: {'"Cairo", ' if is_ar else ''}'Playfair Display', serif;
-        font-size: 1.3rem;
+        font-family: {font_stack} !important;
+        font-size: 1.46rem;
         font-weight: 700;
         color: {accent_color};
-        margin-bottom: 0.8rem;
-        padding-bottom: 0.4rem;
+        margin-bottom: 0.9rem;
+        padding-bottom: 0.45rem;
         border-bottom: 1px solid {border_color};
+        direction: {direction};
+        text-align: {text_align};
+        unicode-bidi: plaintext;
     }}
 
     .info-card {{
         background: {bg_card};
         border: 1px solid {border_color};
         border-radius: 10px;
-        padding: 1.1rem;
+        padding: 1.15rem 1.3rem;
         margin-bottom: 1rem;
         box-shadow: {'0 2px 8px rgba(0,0,0,0.04)' if not is_dark else 'none'};
         color: {text_color};
+        direction: {direction};
+        text-align: {text_align};
+        font-family: {font_stack} !important;
+        font-size: 1.02rem;
+        font-weight: 400;
+        line-height: 1.85;
+        overflow-wrap: anywhere;
     }}
 
     .day-card {{
@@ -546,124 +1024,221 @@ def inject_styles(theme: str, lang: str):
         border-top: 1px solid {border_color};
         border-bottom: 1px solid {border_color};
         border-{'left' if is_ar else 'right'}: 1px solid {border_color};
-        padding: 0.9rem 1.1rem;
-        margin-bottom: 0.8rem;
+        padding: 1.05rem 1.25rem;
+        margin-bottom: 0.95rem;
         box-shadow: {'0 2px 6px rgba(0,0,0,0.03)' if not is_dark else 'none'};
+        direction: {direction};
+        text-align: {text_align};
     }}
     .day-title {{
-        font-family: {'"Cairo", ' if is_ar else ''}'Playfair Display', serif;
+        font-family: {font_stack} !important;
         color: {accent_color};
-        font-size: 1rem;
+        font-size: 1.18rem;
         font-weight: 700;
-        margin-bottom: 0.5rem;
+        margin-bottom: 0.7rem;
     }}
 
     .meal-row {{
-        display: flex;
-        gap: 0.6rem;
-        align-items: baseline;
-        margin-bottom: 0.35rem;
-        font-size: 0.86rem;
+        display: grid;
+        grid-template-columns: 5.8rem minmax(0, 1fr) max-content;
+        gap: 0.65rem;
+        align-items: start;
+        margin-bottom: 0.55rem;
+        font-family: {font_stack} !important;
+        font-size: 1rem;
+        font-weight: 400;
+        direction: {direction};
+        text-align: {text_align};
+        line-height: 1.8;
     }}
     .meal-label {{
         color: {accent_color};
-        font-weight: 600;
-        min-width: 85px;
-        font-size: 0.76rem;
+        font-weight: 700;
+        min-width: 0;
+        font-size: 0.92rem;
         text-transform: {'none' if is_ar else 'uppercase'};
-        letter-spacing: 0.5px;
+        letter-spacing: {'0px' if is_ar else '0.4px'};
+        text-align: {text_align};
+        white-space: nowrap;
     }}
     .meal-text {{
         color: {text_color};
-        flex: 1;
+        font-weight: 400;
+        min-width: 0;
+        direction: {direction};
+        text-align: {text_align};
+        unicode-bidi: plaintext;
+        overflow-wrap: anywhere;
     }}
     .meal-cal {{
         color: {badge_cal};
-        font-size: 0.76rem;
-        font-weight: 600;
+        font-size: 0.92rem;
+        font-weight: 700;
         white-space: nowrap;
-        {margin_side}: auto;
+        text-align: {'left' if is_ar else 'right'};
     }}
 
     .macro-bar {{
-        display: flex;
-        gap: 0.8rem;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0.75rem;
         margin: 1rem 0;
-        flex-wrap: wrap;
+        direction: {direction};
+        align-items: stretch;
     }}
     .macro-item {{
-        flex: 1;
-        min-width: 120px;
+        min-width: 0;
+        min-height: 84px;
         background: {bg_day};
         border: 1px solid {border_color};
         border-radius: 8px;
-        padding: 0.8rem;
+        padding: 0.75rem 0.6rem;
         text-align: center;
         box-shadow: {'0 2px 6px rgba(0,0,0,0.03)' if not is_dark else 'none'};
+        direction: {direction};
     }}
     .macro-value {{
-        font-family: {'"Cairo", ' if is_ar else ''}'Playfair Display', serif;
-        font-size: 1.25rem;
+        font-family: {font_stack} !important;
+        font-size: 1.24rem;
         font-weight: 700;
         color: {accent_color};
+        line-height: 1.4;
+        overflow-wrap: anywhere;
     }}
     .macro-label {{
-        font-size: 0.75rem;
+        font-family: {font_stack} !important;
+        font-size: 0.9rem;
         color: {text_muted};
         font-weight: 600;
-        margin-top: 0.2rem;
+        margin-top: 0.25rem;
+    }}
+    .macro-footnote {{
+        margin: -0.35rem 0 0.85rem;
+        color: {text_muted};
+        font-size: 0.88rem;
+        line-height: 1.65;
+        direction: {direction};
+        text-align: {text_align};
+    }}
+    @media (max-width: 760px) {{
+        .macro-bar {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+        .meal-row {{ grid-template-columns: 4.4rem minmax(0, 1fr); }}
+        .meal-cal {{ grid-column: 2; text-align: {text_align}; }}
     }}
 
     .chat-user {{
         background: {chat_user_bg};
         border: 1px solid {chat_user_brd};
         border-radius: 12px 12px { '12px 2px' if is_ar else '2px 12px' };
-        padding: 0.75rem 1rem;
-        margin: 0.5rem 0 0.5rem { '0' if is_ar else '15%' };
+        padding: 0.85rem 1.15rem;
+        margin: 0.6rem 0 0.6rem { '0' if is_ar else '15%' };
         {margin_side}: { '15%' if is_ar else '0' };
-        font-size: 0.9rem;
+        font-size: 1.02rem;
+        line-height: 1.8;
         color: {chat_user_txt};
     }}
     .chat-bot {{
         background: {chat_bot_bg};
         border: 1px solid {chat_bot_brd};
         border-radius: 12px 12px { '2px 12px' if is_ar else '12px 2px' };
-        padding: 0.75rem 1rem;
-        margin: 0.5rem 0 0.5rem { '15%' if is_ar else '0' };
+        padding: 0.95rem 1.25rem;
+        margin: 0.6rem 0 0.6rem { '15%' if is_ar else '0' };
         {margin_side}: { '0' if is_ar else '15%' };
-        font-size: 0.9rem;
+        font-size: 1.02rem;
+        line-height: 1.85;
         color: {chat_bot_txt};
     }}
+    .chat-user[dir="rtl"], .chat-bot[dir="rtl"] {{
+        direction: rtl;
+        text-align: right;
+    }}
+    .chat-user[dir="ltr"], .chat-bot[dir="ltr"] {{
+        direction: ltr;
+        text-align: left;
+    }}
+    .chat-bot p {{
+        margin: 0.35rem 0;
+    }}
+    .chat-bot[dir="rtl"] ol, .chat-bot[dir="rtl"] ul {{
+        padding-right: 1.5rem;
+        padding-left: 0;
+        margin: 0.4rem 0;
+    }}
+    .chat-bot[dir="ltr"] ol, .chat-bot[dir="ltr"] ul {{
+        padding-left: 1.5rem;
+        padding-right: 0;
+        margin: 0.4rem 0;
+    }}
+    .chat-bot table {{
+        width: 100%;
+        border-collapse: collapse;
+        margin: 0.75rem 0;
+        font-size: 0.95rem;
+    }}
+    .chat-bot th, .chat-bot td {{
+        border: 1px solid {border_color};
+        padding: 0.5rem 0.7rem;
+        text-align: inherit;
+    }}
+    .chat-bot th {{
+        background: rgba(16, 185, 129, 0.14);
+        color: {accent_color};
+        font-weight: 700;
+    }}
     .chat-label {{
-        font-size: 0.7rem;
+        font-size: 0.85rem;
         font-weight: 700;
         color: {accent_color};
-        margin-bottom: 0.25rem;
-        letter-spacing: 0.5px;
+        margin-bottom: 0.4rem;
+        letter-spacing: 0.3px;
     }}
 
-    /* ── Buttons & Download Button (Fix dark/black box in Light Mode) ── */
+    /* ── Buttons, Form Submit Buttons & Download Button (Both Themes) ── */
     .stButton > button,
+    .stFormSubmitButton > button,
+    div[data-testid="stFormSubmitButton"] button,
     .stDownloadButton > button,
     div[data-testid="stDownloadButton"] > button,
     button[data-testid="stBaseButton-secondary"]:not(div[data-baseweb="input"] button):not(div[data-baseweb="base-input"] button):not(.stTextInput button),
-    button[data-testid="stBaseButton-primary"] {{
-        background: { '#1b5e20' if is_dark else '#16a34a' } !important;
+    button[data-testid="stBaseButton-primary"],
+    button[data-testid="stBaseButton-secondaryFormSubmit"],
+    button[data-testid="stBaseButton-primaryFormSubmit"] {{
+        background: { '#1b5e20' if is_dark else '#15803d' } !important;
         color: #ffffff !important;
-        border: 1px solid { '#2e7d32' if is_dark else '#15803d' } !important;
+        border: 1px solid { '#2e7d32' if is_dark else '#166534' } !important;
         border-radius: 8px !important;
-        font-family: {'"Cairo", ' if is_ar else ''}'DM Sans', sans-serif !important;
+        font-family: {font_stack} !important;
+        font-size: 0.97rem !important;
         font-weight: 600 !important;
-        padding: 0.5rem 1.2rem !important;
+        padding: 0.5rem 1.0rem !important;
         transition: all 0.2s !important;
     }}
+    .stButton > button *,
+    .stFormSubmitButton > button *,
+    div[data-testid="stFormSubmitButton"] button *,
+    .stDownloadButton > button *,
+    div[data-testid="stDownloadButton"] > button *,
+    button[data-testid="stBaseButton-primary"] *,
+    button[data-testid="stBaseButton-secondaryFormSubmit"] *,
+    button[data-testid="stBaseButton-primaryFormSubmit"] * {{
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+    }}
+    [data-testid="stSidebar"] div[data-testid="stHorizontalBlock"] .stButton > button {{
+        padding: 0.45rem 0.35rem !important;
+        min-width: 0 !important;
+    }}
     .stButton > button:hover,
+    .stFormSubmitButton > button:hover,
+    div[data-testid="stFormSubmitButton"] button:hover,
     .stDownloadButton > button:hover,
     div[data-testid="stDownloadButton"] > button:hover,
     button[data-testid="stBaseButton-secondary"]:not(div[data-baseweb="input"] button):not(div[data-baseweb="base-input"] button):not(.stTextInput button):hover,
-    button[data-testid="stBaseButton-primary"]:hover {{
-        background: { '#2e7d32' if is_dark else '#15803d' } !important;
-        border-color: { '#388e3c' if is_dark else '#166534' } !important;
+    button[data-testid="stBaseButton-primary"]:hover,
+    button[data-testid="stBaseButton-secondaryFormSubmit"]:hover,
+    button[data-testid="stBaseButton-primaryFormSubmit"]:hover {{
+        background: { '#2e7d32' if is_dark else '#166534' } !important;
+        border-color: { '#388e3c' if is_dark else '#14532d' } !important;
         color: #ffffff !important;
     }}
     div[data-testid="stDownloadButton"] {{
@@ -671,31 +1246,9 @@ def inject_styles(theme: str, lang: str):
     }}
 
 
-    /* ── Protect All Form Inputs & Labels from ANY pseudo-elements (Ensure username and password never get AR/EN) ── */
-    .stTextInput label::before,
-    .stTextInput label::after,
-    .stNumberInput label::before,
-    .stNumberInput label::after,
-    .stSelectbox label::before,
-    .stSelectbox label::after,
-    .stTextArea label::before,
-    .stTextArea label::after,
-    [data-testid="stWidgetLabel"] label::before,
-    [data-testid="stWidgetLabel"] label::after,
-    [data-testid="stWidgetLabel"] p::before,
-    [data-testid="stWidgetLabel"] p::after,
-    div[data-testid="stTextInput"] label::before,
-    div[data-testid="stTextInput"] label::after,
-    div[data-testid="stPasswordInput"] label::before,
-    div[data-testid="stPasswordInput"] label::after {{
-        content: none !important;
-        display: none !important;
-    }}
-
     /* ── NutriAI Premium Toggle Switch Controls (AR/EN & Dark/Light) ── */
     div[data-testid="stCheckbox"]:has(input[role="switch"]),
-    div[data-testid="stToggle"],
-    div[data-testid="stCheckbox"]:has(input[id*="toggle"]) {{
+    div[data-testid="stToggle"] {{
         margin: 0 !important;
         padding: 0 !important;
         width: 100% !important;
@@ -703,17 +1256,14 @@ def inject_styles(theme: str, lang: str):
         justify-content: center !important;
     }}
 
-    /* Card container directly on the native toggle label */
+    /* Card container directly on the switch toggle label */
     div[data-testid="stCheckbox"]:has(input[role="switch"]) label[data-baseweb="checkbox"],
     div[data-testid="stCheckbox"]:has(input[role="switch"]) label,
     div[data-testid="stToggle"] label[data-baseweb="checkbox"],
     div[data-testid="stToggle"] label,
-    div[data-testid="stCheckbox"]:has(input[id*="toggle"]) label[data-baseweb="checkbox"],
-    div[data-testid="stCheckbox"]:has(input[id*="toggle"]) label,
-    label[data-baseweb="checkbox"]:has(input[role="switch"]),
-    label[data-baseweb="checkbox"]:has(input[id*="toggle"]) {{
-        background-color: {container_bg} !important;
-        border: 1px solid {container_border} !important;
+    label[data-baseweb="checkbox"]:has(input[role="switch"]) {{
+        background-color: {bg_input} !important;
+        border: 1.5px solid {input_border} !important;
         border-radius: 12px !important;
         min-height: 40px !important;
         height: 40px !important;
@@ -729,7 +1279,8 @@ def inject_styles(theme: str, lang: str):
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12) !important;
         transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease !important;
         width: 100% !important;
-        direction: ltr !important; /* Force LTR inside toggle so left=AR/Sun and right=EN/Moon consistently */
+        overflow: visible !important;
+        direction: ltr !important;
     }}
 
     div[data-testid="stCheckbox"]:has(input[role="switch"]) label[data-baseweb="checkbox"]:hover,
@@ -747,15 +1298,16 @@ def inject_styles(theme: str, lang: str):
     }}
 
     /* Smooth rounded toggle track */
-    label[data-baseweb="checkbox"]:has(input[role="switch"]) > div:first-child,
     div[data-testid="stCheckbox"]:has(input[role="switch"]) label > div:first-child,
-    div[data-testid="stToggle"] label > div:first-child {{
+    div[data-testid="stToggle"] label > div:first-child,
+    label[data-baseweb="checkbox"]:has(input[role="switch"]) > div:first-child {{
+        flex-shrink: 0 !important;
         border-radius: 12px !important;
         border: none !important;
         box-shadow: none !important;
         margin: 0 !important;
         transition: background-color 0.2s ease !important;
-        background-color: {"#374151" if is_dark else "#CBD5E1"} !important;
+        background-color: {"#475569" if is_dark else "#CBD5E1"} !important;
     }}
 
     /* Checked track (NutriAI Green) */
@@ -766,38 +1318,24 @@ def inject_styles(theme: str, lang: str):
     }}
 
     /* White circular thumb knob */
-    label[data-baseweb="checkbox"]:has(input[role="switch"]) > div:first-child > div,
-    div[data-testid="stCheckbox"]:has(input[role="switch"]) label > div:first-child > div,
-    div[data-testid="stToggle"] label > div:first-child > div {{
+    div[data-testid="stCheckbox"]:has(input[role="switch"]) label[data-baseweb="checkbox"] > div:first-child > div,
+    div[data-testid="stToggle"] label > div:first-child > div,
+    label[data-baseweb="checkbox"]:has(input[role="switch"]) > div:first-child > div {{
         background-color: #FFFFFF !important;
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3) !important;
     }}
 
-    /* Hide any default checkmark SVGs */
+    /* Hide SVGs ONLY on switch toggles (keep checkmarks on regular form checkboxes) */
     div[data-testid="stCheckbox"]:has(input[role="switch"]) svg,
     div[data-testid="stToggle"] svg,
     label[data-baseweb="checkbox"]:has(input[role="switch"]) svg {{
         display: none !important;
     }}
 
-    /* Active theme card border matching Screenshot */
-    div[data-testid="stCheckbox"]:has(input[aria-label*="Theme"]) label[data-baseweb="checkbox"],
-    div[data-testid="stCheckbox"]:has(input[id*="theme_toggle"]) label[data-baseweb="checkbox"],
-    div[data-testid="stToggle"]:has(input[aria-label*="Theme"]) label,
-    div[data-testid="stToggle"]:has(input[id*="theme_toggle"]) label,
-    label[data-baseweb="checkbox"]:has(input[aria-label*="Theme"]),
-    label[data-baseweb="checkbox"]:has(input[id*="theme_toggle"]) {{
-        border-color: {"#16a34a" if is_dark else container_border} !important;
-        box-shadow: {"0 0 0 1px #16a34a" if is_dark else "0 1px 3px rgba(0, 0, 0, 0.12)"} !important;
-    }}
-
     /* ── 1. Language Toggle: AR (left) and EN (right) ── */
-    div[data-testid="stCheckbox"]:has(input[aria-label*="Language"]) label[data-baseweb="checkbox"]::before,
-    div[data-testid="stCheckbox"]:has(input[id*="lang_toggle"]) label[data-baseweb="checkbox"]::before,
+    div[data-testid="stCheckbox"]:has(input[aria-label*="Language"]) label::before,
     div[data-testid="stToggle"]:has(input[aria-label*="Language"]) label::before,
-    div[data-testid="stToggle"]:has(input[id*="lang_toggle"]) label::before,
-    label[data-baseweb="checkbox"]:has(input[aria-label*="Language"])::before,
-    label[data-baseweb="checkbox"]:has(input[id*="lang_toggle"])::before {{
+    label[data-baseweb="checkbox"]:has(input[aria-label*="Language"])::before {{
         content: "AR" !important;
         font-size: 0.82rem !important;
         font-weight: {lang_ar_weight} !important;
@@ -809,12 +1347,9 @@ def inject_styles(theme: str, lang: str):
         transition: color 0.2s ease, opacity 0.2s ease !important;
     }}
 
-    div[data-testid="stCheckbox"]:has(input[aria-label*="Language"]) label[data-baseweb="checkbox"]::after,
-    div[data-testid="stCheckbox"]:has(input[id*="lang_toggle"]) label[data-baseweb="checkbox"]::after,
+    div[data-testid="stCheckbox"]:has(input[aria-label*="Language"]) label::after,
     div[data-testid="stToggle"]:has(input[aria-label*="Language"]) label::after,
-    div[data-testid="stToggle"]:has(input[id*="lang_toggle"]) label::after,
-    label[data-baseweb="checkbox"]:has(input[aria-label*="Language"])::after,
-    label[data-baseweb="checkbox"]:has(input[id*="lang_toggle"])::after {{
+    label[data-baseweb="checkbox"]:has(input[aria-label*="Language"])::after {{
         content: "EN" !important;
         font-size: 0.82rem !important;
         font-weight: {lang_en_weight} !important;
@@ -826,13 +1361,10 @@ def inject_styles(theme: str, lang: str):
         transition: color 0.2s ease, opacity 0.2s ease !important;
     }}
 
-    /* ── 2. Theme Toggle: Sun ☀️ (left) and Moon 🌙 (right) ── */
-    div[data-testid="stCheckbox"]:has(input[aria-label*="Theme"]) label[data-baseweb="checkbox"]::before,
-    div[data-testid="stCheckbox"]:has(input[id*="theme_toggle"]) label[data-baseweb="checkbox"]::before,
+    /* ── 2. Theme Toggle: Sun (left) and Moon (right) ── */
+    div[data-testid="stCheckbox"]:has(input[aria-label*="Theme"]) label::before,
     div[data-testid="stToggle"]:has(input[aria-label*="Theme"]) label::before,
-    div[data-testid="stToggle"]:has(input[id*="theme_toggle"]) label::before,
-    label[data-baseweb="checkbox"]:has(input[aria-label*="Theme"])::before,
-    label[data-baseweb="checkbox"]:has(input[id*="theme_toggle"])::before {{
+    label[data-baseweb="checkbox"]:has(input[aria-label*="Theme"])::before {{
         content: "☀️" !important;
         font-size: 0.95rem !important;
         line-height: 1 !important;
@@ -844,12 +1376,9 @@ def inject_styles(theme: str, lang: str):
         transition: transform 0.2s ease, opacity 0.2s ease !important;
     }}
 
-    div[data-testid="stCheckbox"]:has(input[aria-label*="Theme"]) label[data-baseweb="checkbox"]::after,
-    div[data-testid="stCheckbox"]:has(input[id*="theme_toggle"]) label[data-baseweb="checkbox"]::after,
+    div[data-testid="stCheckbox"]:has(input[aria-label*="Theme"]) label::after,
     div[data-testid="stToggle"]:has(input[aria-label*="Theme"]) label::after,
-    div[data-testid="stToggle"]:has(input[id*="theme_toggle"]) label::after,
-    label[data-baseweb="checkbox"]:has(input[aria-label*="Theme"])::after,
-    label[data-baseweb="checkbox"]:has(input[id*="theme_toggle"])::after {{
+    label[data-baseweb="checkbox"]:has(input[aria-label*="Theme"])::after {{
         content: "🌙" !important;
         font-size: 0.95rem !important;
         line-height: 1 !important;
@@ -894,13 +1423,13 @@ def inject_styles(theme: str, lang: str):
         background: {disc_bg};
         border: 1px solid {disc_brd};
         border-radius: 8px;
-        padding: 0.8rem 1rem;
-        font-size: 0.82rem;
+        padding: 0.9rem 1.1rem;
+        font-size: 0.9rem;
+        line-height: 1.7;
         color: {disc_txt};
         margin-top: 1rem;
     }}
-    </style>
-    """
+</style>"""
     st.markdown(css, unsafe_allow_html=True)
 
 
@@ -924,6 +1453,11 @@ def init_state():
         "auth_theme_toggle": True,
         "sb_lang_toggle":    False,
         "sb_theme_toggle":   True,
+        "pending_otp_user":  None,
+        "pending_otp_email": None,
+        "pending_otp_mode":  None,
+        "pending_demo_otp":  None,
+        "scroll_to_top":     False,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -1031,11 +1565,53 @@ def _load_sessions():
 # SECTION 1 - AUTH PAGE
 # ══════════════════════════════════════════════════════════════════════════════
 
+def _localize_error(detail, lang: str) -> str:
+    """Translate backend errors, including FastAPI's list-shaped validation errors."""
+    if isinstance(detail, list):
+        messages = []
+        for error in detail:
+            if not isinstance(error, dict):
+                continue
+
+            message = str(error.get("msg", "")).strip()
+            location = error.get("loc", ())
+            field = str(location[-1]) if isinstance(location, (list, tuple)) and location else ""
+            if not message:
+                continue
+
+            if "@gmail.com" in message.lower():
+                messages.append("يجب أن ينتهي البريد الإلكتروني بـ @gmail.com." if lang == "ar" else "Email must end with @gmail.com.")
+            elif "email" in field.lower() or "email" in message.lower():
+                messages.append("البريد الإلكتروني غير صالح." if lang == "ar" else "Invalid email address.")
+            elif lang == "ar":
+                field_names = {"username": "اسم المستخدم", "password": "كلمة المرور", "email": "البريد الإلكتروني"}
+                messages.append(f"{field_names.get(field, 'بيانات التسجيل')}: {message}")
+            else:
+                messages.append(f"{field}: {message}" if field else message)
+
+        if messages:
+            return " ".join(dict.fromkeys(messages))
+        return "بيانات التسجيل غير صحيحة." if lang == "ar" else "Invalid registration data."
+
+    if not isinstance(detail, str):
+        detail = str(detail)
+    if lang != "ar" or not detail:
+        return detail
+    mapping = {
+        "Username already exists": "اسم المستخدم مسجل بالفعل، اختر اسماً آخر.",
+        "Invalid username or password": "اسم المستخدم أو كلمة المرور غير صحيحة.",
+        "Invalid verification code": "رمز التحقق غير صحيح.",
+        "Verification code has expired. Please request a new code.": "انتهت صلاحية رمز التحقق، يرجى طلب رمز جديد.",
+        "User not found": "المستخدم غير موجود.",
+    }
+    return mapping.get(detail, detail)
+
+
 def render_auth():
     t = T[st.session_state.lang]
     inject_styles(st.session_state.theme, st.session_state.lang)
 
-    # Modern Top Controls Bar for Auth Page (Theme on Left, Language Next to It in BOTH EN & AR)
+    # Clean Top Controls Bar for Auth Page (consistent in both AR & EN)
     if st.session_state.lang == "ar":
         c_empty, col_lang, col_theme = st.columns([1.8, 1.1, 1.1])
     else:
@@ -1059,8 +1635,71 @@ def render_auth():
     st.markdown("<br>", unsafe_allow_html=True)
     c1, c2, c3 = st.columns([1, 1.4, 1])
     with c2:
-        st.markdown(f'<div class="nutriai-logo">🥗 NutriAI</div>', unsafe_allow_html=True)
-        st.markdown(f'<div class="nutriai-tagline">{t["tagline"]}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="nutriai-logo" style="text-align:center;">🥗 NutriAI</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="nutriai-tagline" style="text-align:center;">{t["tagline"]}</div>', unsafe_allow_html=True)
+
+        if st.session_state.pending_otp_user:
+            st.markdown(f"### 🔐 {t['otp_title']}")
+            st.write(f"**@{st.session_state.pending_otp_user}** — {t['otp_prompt']}")
+            if st.session_state.pending_otp_mode in ("smtp", "gmail_oauth"):
+                st.markdown(
+                    f'<div class="info-card" style="border-left:4px solid #10b981;">'
+                    f'📧 {t["otp_sent_smtp"]} <strong>{st.session_state.pending_otp_email or ""}</strong>'
+                    f'</div>',
+                    unsafe_allow_html=True,
+                )
+            elif st.session_state.pending_demo_otp:
+                st.markdown(
+                    f'<div class="info-card" style="border-left:4px solid #10b981;">'
+                    f'🔑 {t["otp_sent_demo"]} '
+                    f'<span style="display:inline-block;padding:2px 10px;border-radius:6px;background:#10b981;color:#ffffff;font-weight:700;letter-spacing:2px;font-family:monospace;">'
+                    f'{st.session_state.pending_demo_otp}'
+                    f'</span></div>',
+                    unsafe_allow_html=True,
+                )
+
+            otp_input = st.text_input(t["otp_code"], max_chars=10, key="otp_verify_input")
+            col_v, col_r, col_b = st.columns([2, 1.3, 1])
+            with col_v:
+                if st.button(t["verify_otp_btn"], use_container_width=True):
+                    if not otp_input.strip():
+                        st.error(t["fill_all"])
+                    else:
+                        v_data, v_code = api_post(
+                            "/auth/verify-otp",
+                            {"username": st.session_state.pending_otp_user, "otp_code": otp_input.strip()},
+                        )
+                        if v_code == 200:
+                            st.session_state.token             = v_data["access_token"]
+                            st.session_state.username          = v_data["username"]
+                            st.session_state.pending_otp_user  = None
+                            st.session_state.pending_otp_email = None
+                            st.session_state.pending_otp_mode  = None
+                            st.session_state.pending_demo_otp  = None
+                            st.session_state.page              = "form"
+                            st.session_state.scroll_to_top     = True
+                            _load_sessions()
+                            st.rerun()
+                        else:
+                            st.error(_localize_error(v_data.get("detail", "رمز التحقق غير صحيح / Invalid OTP"), st.session_state.lang))
+            with col_r:
+                if st.button(t["resend_otp_btn"], use_container_width=True):
+                    r_data, r_code = api_post("/auth/resend-otp", {"username": st.session_state.pending_otp_user})
+                    if r_code == 200:
+                        st.session_state.pending_otp_mode  = r_data.get("delivery")
+                        st.session_state.pending_otp_email = r_data.get("email")
+                        st.session_state.pending_demo_otp  = r_data.get("demo_otp")
+                        st.rerun()
+                    else:
+                        st.error(r_data.get("detail", "تعذر إعادة الإرسال / Resend failed"))
+            with col_b:
+                if st.button(t["back_to_reg_btn"], use_container_width=True):
+                    st.session_state.pending_otp_user  = None
+                    st.session_state.pending_otp_email = None
+                    st.session_state.pending_otp_mode  = None
+                    st.session_state.pending_demo_otp  = None
+                    st.rerun()
+            return
 
         tab_login, tab_register = st.tabs([t["login"], t["register"]])
 
@@ -1078,10 +1717,19 @@ def render_auth():
                         st.session_state.token    = data["access_token"]
                         st.session_state.username = username
                         st.session_state.page     = "form"
+                        st.session_state.scroll_to_top = True
                         _load_sessions()
                         st.rerun()
+                    elif code == 403:
+                        # Account exists but needs email OTP verification
+                        r_data, r_code = api_post("/auth/resend-otp", {"username": username})
+                        st.session_state.pending_otp_user  = username
+                        st.session_state.pending_otp_email = r_data.get("email") if r_code == 200 else None
+                        st.session_state.pending_otp_mode  = r_data.get("delivery") if r_code == 200 else None
+                        st.session_state.pending_demo_otp  = r_data.get("demo_otp") if r_code == 200 else None
+                        st.rerun()
                     else:
-                        st.error(data.get("detail", "فشل تسجيل الدخول / Login failed"))
+                        st.error(_localize_error(data.get("detail", "فشل تسجيل الدخول / Login failed"), st.session_state.lang))
 
         with tab_register:
             st.markdown("<br>", unsafe_allow_html=True)
@@ -1095,9 +1743,16 @@ def render_auth():
                 else:
                     data, code = api_post("/auth/register", {"username": r_user, "email": r_email, "password": r_pass})
                     if code == 201:
-                        st.success(t["account_created"])
+                        if data.get("requires_verification"):
+                            st.session_state.pending_otp_user  = r_user
+                            st.session_state.pending_otp_email = data.get("email", r_email)
+                            st.session_state.pending_otp_mode  = data.get("delivery")
+                            st.session_state.pending_demo_otp  = data.get("demo_otp")
+                            st.rerun()
+                        else:
+                            st.success(t["account_created"])
                     else:
-                        st.error(data.get("detail", "فشل إنشاء الحساب / Registration failed"))
+                        st.error(_localize_error(data.get("detail", "فشل إنشاء الحساب / Registration failed"), st.session_state.lang))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1109,26 +1764,25 @@ def render_sidebar():
 
     with st.sidebar:
         st.markdown('<div class="nutriai-logo" style="font-size:1.4rem">🥗 NutriAI</div>', unsafe_allow_html=True)
-        st.markdown(f'<div class="nutriai-tagline">@{st.session_state.username}</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="nutriai-tagline" dir="ltr" style="text-transform:none;letter-spacing:0.3px;">@{st.session_state.username}</div>',
+            unsafe_allow_html=True,
+        )
 
-        # ── Modern Language & Theme Toggle Controls ──
-        if st.session_state.lang == "ar":
-            col_lang, col_theme = st.columns(2)
-        else:
-            col_theme, col_lang = st.columns(2)
-
-        with col_theme:
-            st.toggle(
-                "Theme",
-                key="sb_theme_toggle",
-                on_change=toggle_theme_sb,
-                label_visibility="collapsed",
-            )
+        # ── Language & Theme Toggle Controls ──
+        col_lang, col_theme = st.columns(2)
         with col_lang:
             st.toggle(
                 "Language",
                 key="sb_lang_toggle",
                 on_change=toggle_language_sb,
+                label_visibility="collapsed",
+            )
+        with col_theme:
+            st.toggle(
+                "Theme",
+                key="sb_theme_toggle",
+                on_change=toggle_theme_sb,
                 label_visibility="collapsed",
             )
 
@@ -1143,11 +1797,11 @@ def render_sidebar():
             index=current_idx,
             format_func=lambda p: {
                 "offline": "⚡ محرك محلي بدون إنترنت (Offline)",
-                "groq": "سحابة Groq Cloud (Llama 3.3)",
+                "groq": "سحابة Groq Cloud",
                 "openrouter": "سحابة OpenRouter Cloud",
             }.get(p, p) if st.session_state.lang == "ar" else {
                 "offline": "⚡ Offline Engine (No Internet)",
-                "groq": "Groq Cloud (Llama 3.3)",
+                "groq": "Groq Cloud",
                 "openrouter": "OpenRouter Cloud",
             }.get(p, p),
         )
@@ -1162,6 +1816,7 @@ def render_sidebar():
                 st.session_state.diet_plan    = None
                 st.session_state.chat_history = []
                 st.session_state.page         = "form"
+                st.session_state.scroll_to_top = True
                 _load_sessions()
                 st.rerun()
             else:
@@ -1180,7 +1835,7 @@ def render_sidebar():
             has_p   = s.get("has_plan", False)
             icon    = "🥗" if has_p else "📝"
 
-            col_pill, col_del = st.columns([5, 1])
+            col_pill, col_del = st.columns([4.4, 1.3])
             with col_pill:
                 btn_lbl = f"{icon} {created} ({sid[-4:]})"
                 if st.button(btn_lbl, key=f"sess_{sid}", use_container_width=True):
@@ -1193,6 +1848,7 @@ def render_sidebar():
                             m for m in data.get("history", []) if m["role"] != "system"
                         ]
                         st.session_state.page = "chat" if st.session_state.diet_plan else "form"
+                        st.session_state.scroll_to_top = True
                         st.rerun()
             with col_del:
                 if st.button("✕", key=f"del_{sid}"):
@@ -1256,9 +1912,10 @@ def render_form():
 
     st.markdown("<br>", unsafe_allow_html=True)
     st.markdown(f'<div class="section-header" style="font-size:1.1rem">{t["medical_header"]}</div>', unsafe_allow_html=True)
-    mc1, mc2, mc3, mc4 = st.columns(4)
+    mc1, mc2 = st.columns(2)
     diabetes         = mc1.checkbox(t["diabetes"])
     hypertension     = mc2.checkbox(t["hypertension"])
+    mc3, mc4 = st.columns(2)
     high_cholesterol = mc3.checkbox(t["cholesterol"])
     thyroid          = mc4.checkbox(t["thyroid"])
     # Clean input without transparent placeholder
@@ -1271,7 +1928,7 @@ def render_form():
         "الصويا (Soy)", "الأسماك (Fish)", "السمسم (Sesame)", "الفول السوداني (Peanuts)"
     ] if st.session_state.lang == "ar" else ["Nuts", "Shellfish", "Eggs", "Soy", "Fish", "Sesame", "Peanuts"]
 
-    allergies = st.multiselect(t["food_allergies"], allergies_options)
+    allergies = st.multiselect(t["food_allergies"], allergies_options, placeholder=t["choose_options"])
     custom_allergy = st.text_input(t["other_allergies"])
     if custom_allergy:
         allergies += [a.strip() for a in custom_allergy.split(",")]
@@ -1335,6 +1992,7 @@ def render_form():
                 m for m in hist_data.get("history", []) if m["role"] != "system"
             ]
             st.session_state.page = "chat"
+            st.session_state.scroll_to_top = True
             _load_sessions()
             st.rerun()
         else:
@@ -1347,30 +2005,41 @@ def render_form():
 
 def render_diet_plan(plan: dict):
     t = T[st.session_state.lang]
+    direction = "rtl" if st.session_state.lang == "ar" else "ltr"
+    accent_color = "#a8d5a2" if st.session_state.theme == "dark" else "#15803d"
 
     st.markdown(f'<div class="section-header">{t["plan_title"]}</div>', unsafe_allow_html=True)
 
     summary_text = plan.get("user_profile_summary", "")
     if summary_text:
-        st.markdown(f'<div class="info-card"><b>📌</b> {summary_text}</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="info-card" dir="{direction}"><b>📌</b> {html.escape(str(summary_text))}</div>',
+            unsafe_allow_html=True,
+        )
 
     macros = plan.get("macros", {})
-    daily_cal = plan.get("daily_calories", "—")
+    daily_cal = str(plan.get("daily_calories", "—"))
+    daily_cal_match = re.search(r"\d[\d,]*", daily_cal)
+    daily_cal_value = daily_cal_match.group(0) if daily_cal_match else daily_cal.split("(", 1)[0].strip()
+    daily_cal_detail_match = re.search(r"\(([^()]*)\)", daily_cal)
+    daily_cal_detail = daily_cal_detail_match.group(1).strip() if daily_cal_detail_match else ""
     st.markdown(
         f'<div class="macro-bar">'
-        f'<div class="macro-item"><div class="macro-value">{daily_cal}</div><div class="macro-label">{t["cals_day"]}</div></div>'
-        f'<div class="macro-item"><div class="macro-value">{macros.get("protein", "—")}</div><div class="macro-label">{t["protein"]}</div></div>'
-        f'<div class="macro-item"><div class="macro-value">{macros.get("carbs", "—")}</div><div class="macro-label">{t["carbs"]}</div></div>'
-        f'<div class="macro-item"><div class="macro-value">{macros.get("fat", "—")}</div><div class="macro-label">{t["fat"]}</div></div>'
+        f'<div class="macro-item"><div class="macro-value">{html.escape(daily_cal_value)}</div><div class="macro-label">{t["cals_day"]}</div></div>'
+        f'<div class="macro-item"><div class="macro-value">{html.escape(str(macros.get("protein", "—")))}</div><div class="macro-label">{t["protein"]}</div></div>'
+        f'<div class="macro-item"><div class="macro-value">{html.escape(str(macros.get("carbs", "—")))}</div><div class="macro-label">{t["carbs"]}</div></div>'
+        f'<div class="macro-item"><div class="macro-value">{html.escape(str(macros.get("fat", "—")))}</div><div class="macro-label">{t["fat"]}</div></div>'
         f'</div>',
         unsafe_allow_html=True,
     )
+    if daily_cal_detail:
+        st.markdown(f'<div class="macro-footnote" dir="{direction}">{html.escape(daily_cal_detail)}</div>', unsafe_allow_html=True)
 
     adjustments = plan.get("medical_adjustments", [])
     if adjustments:
-        adj_html = "<br>".join(["• " + a for a in adjustments])
+        adj_html = "<br>".join([f'<span dir="{direction}">• {html.escape(str(a))}</span>' for a in adjustments])
         st.markdown(
-            f'<div class="info-card" style="font-size:0.88rem; color:#2e7d32; font-weight:600; line-height:1.6;">'
+            f'<div class="info-card" dir="{direction}" style="font-size:0.96rem; font-weight:400;">'
             f'<b>{t["medical_notes"]}:</b><br>{adj_html}</div>',
             unsafe_allow_html=True,
         )
@@ -1397,17 +2066,18 @@ def render_diet_plan(plan: dict):
                 if m:
                     label = meal_labels.get(meal_key, meal_key)
                     cal_str = m.get("calories", "")
-                    note_str = m.get("notes", "")
-                    note_badge = f'<br><span style="font-size:0.75rem; color:#2e7d32; font-weight:bold; background:rgba(46,125,50,0.12); padding:2px 8px; border-radius:4px; display:inline-block; margin-top:3px;">✨ {note_str}</span>' if (note_str and any(k in note_str for k in ["طلبك", "استبدال", "معدل", "تبديل"])) else ""
+                    note_str = str(m.get("notes", ""))
+                    note_safe = html.escape(note_str)
+                    note_badge = f'<br><span style="font-size:0.75rem; color:{accent_color}; font-weight:600; background:rgba(46,125,50,0.12); padding:2px 8px; border-radius:4px; display:inline-block; margin-top:3px;">✨ {note_safe}</span>' if (note_str and any(k in note_str for k in ["طلبك", "استبدال", "معدل", "تبديل"])) else ""
                     meals_html += (
                         f'<div class="meal-row">'
-                        f'<span class="meal-label">{label}</span>'
-                        f'<span class="meal-text">{m.get("meal", "")}{note_badge}</span>'
-                        f'<span class="meal-cal">{cal_str}</span>'
+                        f'<span class="meal-label">{html.escape(str(label))}</span>'
+                        f'<span class="meal-text">{html.escape(str(m.get("meal", "")))}{note_badge}</span>'
+                        f'<span class="meal-cal">{html.escape(str(cal_str))}</span>'
                         f'</div>'
                     )
 
-            card = f'<div class="day-card"><div class="day-title">{day_title}</div>{meals_html}</div>'
+            card = f'<div class="day-card" dir="{direction}"><div class="day-title">{html.escape(str(day_title))}</div>{meals_html}</div>'
 
             if i % 2 == 0:
                 left_html += card
@@ -1443,6 +2113,52 @@ def render_diet_plan(plan: dict):
 # SECTION 5 - CHAT INTERFACE
 # ══════════════════════════════════════════════════════════════════════════════
 
+def _format_chat_message(text: str) -> tuple[str, str]:
+    """Convert markdown message text to safe HTML and detect RTL/LTR direction."""
+    is_rtl_msg = bool(re.search(r"[\u0600-\u06FF]", text or ""))
+    msg_dir = "rtl" if is_rtl_msg else "ltr"
+    safe_text = html.escape(text or "")
+    rendered = md_lib.markdown(safe_text, extensions=["tables", "fenced_code", "nl2br"])
+    return msg_dir, rendered
+
+
+def _scroll_view_to_top():
+    """Reset the Streamlit page scroll after the active view changes."""
+    components.html(
+        """
+        <script>
+        const scrollToTop = () => {
+          try {
+            const win = window.parent;
+            const doc = win.document;
+            const targets = [
+              win,
+              doc.documentElement,
+              doc.body,
+              doc.querySelector('[data-testid="stAppViewContainer"]'),
+              doc.querySelector('[data-testid="stMain"]'),
+              doc.querySelector('[data-testid="stMainBlockContainer"]'),
+              doc.querySelector('section.main'),
+            ].filter(Boolean);
+            for (const target of targets) {
+              if (typeof target.scrollTo === 'function') {
+                target.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+              }
+              if ('scrollTop' in target) target.scrollTop = 0;
+            }
+          } catch (_) {}
+        };
+        scrollToTop();
+        const win = window.parent;
+        [0, 80, 200, 450, 800, 1200, 1800].forEach((delay) => {
+          win.setTimeout(() => win.requestAnimationFrame(scrollToTop), delay);
+        });
+        </script>
+        """,
+        height=1,
+    )
+
+
 def render_chat():
     t = T[st.session_state.lang]
 
@@ -1452,6 +2168,7 @@ def render_chat():
         st.info(t["no_plan"])
         if st.button(t["back_to_form"]):
             st.session_state.page = "form"
+            st.session_state.scroll_to_top = True
             st.rerun()
 
     st.divider()
@@ -1461,13 +2178,15 @@ def render_chat():
 
     for msg in st.session_state.chat_history:
         if msg["role"] == "user":
+            u_dir, u_html = _format_chat_message(msg["content"])
             st.markdown(
-                f'<div class="chat-user"><div class="chat-label">{t["you"]}</div>{msg["content"]}</div>',
+                f'<div class="chat-user" dir="{u_dir}"><div class="chat-label">{t["you"]}</div>{u_html}</div>',
                 unsafe_allow_html=True,
             )
         elif msg["role"] == "assistant":
+            b_dir, b_html = _format_chat_message(msg["content"])
             st.markdown(
-                f'<div class="chat-bot"><div class="chat-label">{t["assistant"]}</div>{msg["content"]}</div>',
+                f'<div class="chat-bot" dir="{b_dir}"><div class="chat-label">{t["assistant"]}</div>{b_html}</div>',
                 unsafe_allow_html=True,
             )
 
@@ -1497,7 +2216,8 @@ def render_chat():
                     ]
                     if data.get("diet_plan"):
                         st.session_state.diet_plan = data["diet_plan"]
-                        st.toast("✅ تم تحديث جداول الخطة الغذائية فوراً!", icon="🥗")
+                    if data.get("plan_updated"):
+                        st.toast("✅ تم تحديث جداول الخطة الغذائية فوراً!" if st.session_state.lang == "ar" else "✅ Meal plan tables updated!", icon="🥗")
                     st.rerun()
 
     st.markdown("<br>", unsafe_allow_html=True)
@@ -1531,7 +2251,8 @@ def render_chat():
                     ]
                     if data.get("diet_plan"):
                         st.session_state.diet_plan = data["diet_plan"]
-                        st.toast("✅ تم تحديث جداول الخطة الغذائية فوراً!", icon="🥗")
+                    if data.get("plan_updated"):
+                        st.toast("✅ تم تحديث جداول الخطة الغذائية فوراً!" if st.session_state.lang == "ar" else "✅ Meal plan tables updated!", icon="🥗")
                     st.rerun()
                 else:
                     st.error(data.get("detail", "فشل إرسال الرسالة / Chat failed"))
@@ -1559,6 +2280,9 @@ def main():
         render_chat()
     else:
         render_form()
+
+    if st.session_state.pop("scroll_to_top", False):
+        _scroll_view_to_top()
 
 if __name__ == "__main__":
     main()

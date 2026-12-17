@@ -7,6 +7,7 @@ import os
 import json
 import uuid
 import copy
+import secrets
 import logging
 from datetime import datetime, timedelta
 from typing import Optional, List
@@ -16,9 +17,16 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Depends, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 import backend.database as db
+from backend.email_service import (
+    send_otp_email,
+    is_smtp_configured,
+    is_gmail_oauth_configured,
+    is_email_configured,
+    get_email_transport,
+)
 from backend.providers.groq_provider import GroqProvider
 from backend.providers.openai_provider import OpenAIProvider
 from backend.providers.offline_provider import OfflineProvider
@@ -74,6 +82,24 @@ class RegisterRequest(BaseModel):
     password: str = Field(..., min_length=4)
     email:    str
 
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        # Gmail addresses are case-insensitive; normalize before validating and storing.
+        val = v.strip().lower()
+        if "@" not in val or "." not in val.split("@")[-1]:
+            raise ValueError("Invalid email address")
+        if not val.endswith("@gmail.com"):
+            raise ValueError("Email must end with @gmail.com")
+        return val
+
+class VerifyOtpRequest(BaseModel):
+    username: str
+    otp_code: str = Field(..., min_length=4, max_length=10)
+
+class ResendOtpRequest(BaseModel):
+    username: str
+
 class LoginRequest(BaseModel):
     username: str
     password: str
@@ -119,26 +145,39 @@ class ChatRequest(BaseModel):
 # SECTION 2 ─ AUTH UTILITIES
 # ══════════════════════════════════════════════════════════════════════════════
 
-def create_token(username: str) -> str:
+def create_token(username: str, role: str = "user") -> str:
     payload = {
         "sub": username,
+        "role": role,
         "exp": datetime.utcnow() + timedelta(hours=JWT_EXPIRE_HOURS),
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
-def decode_token(token: str) -> str:
+def decode_token_payload(token: str) -> dict:
     try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-        return payload["sub"]
+        return jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token expired")
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid token")
 
 
+def decode_token(token: str) -> str:
+    return decode_token_payload(token)["sub"]
+
+
 def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)) -> str:
     return decode_token(credentials.credentials)
+
+
+def get_admin_user(credentials: HTTPAuthorizationCredentials = Depends(security)) -> str:
+    payload = decode_token_payload(credentials.credentials)
+    username = payload["sub"]
+    user = db.get_user(username)
+    if not user or user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin privileges required")
+    return username
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 3 ─ PROMPTS
@@ -153,6 +192,7 @@ Clinical Safety Rules:
 - If Diabetes = yes: Limit simple sugars, prefer low glycemic index carbs, distribute carbs evenly.
 - If Hypertension = yes: Limit sodium, avoid processed/canned foods, emphasize potassium-rich foods.
 - If High Cholesterol = yes: Reduce saturated fats, avoid fried food, increase fiber.
+- If Thyroid Disorder = yes: Ensure adequate selenium and iodine-rich foods, and avoid excessive raw cruciferous vegetables.
 - If Lactose intolerance: Avoid dairy, use lactose-free or plant alternatives.
 - If Gluten intolerance: Avoid wheat, barley, rye — use gluten-free alternatives.
 - Strictly exclude any listed allergy items.
@@ -228,32 +268,39 @@ def build_diet_user_prompt(p: UserProfile, language: str = "ar") -> str:
         special_notes      = p.special_notes      or "None",
     )
 
-    schema = """
+    day_fmt = '"اليوم 1" through "اليوم 15"' if language == "ar" else '"Day 1" through "Day 15"'
+    unit_hint = "سعرة" if language == "ar" else "kcal"
+    gram_hint = '"140 جم (30%)"' if language == "ar" else '"140g (30%)"'
+
+    schema = f"""
 Generate a complete 15-day meal plan as a JSON object matching this schema exactly.
 Return ONLY the JSON object — no markdown, no code fences, no explanation.
-Your entire response must start with { and end with }.
+Your entire response must start with {{ and end with }}.
 
-{
+{{
   "user_profile_summary": "string",
   "daily_calories": "string",
-  "macros": { "protein": "string", "carbs": "string", "fat": "string" },
+  "macros": {{ "protein": {gram_hint}, "carbs": {gram_hint}, "fat": {gram_hint} }},
   "medical_adjustments": ["string"],
   "meal_plan": [
-    {
-      "day": "Day 1",
-      "meals": {
-        "breakfast": { "meal": "string", "calories": "string", "notes": "string" },
-        "lunch":     { "meal": "string", "calories": "string", "notes": "string" },
-        "dinner":    { "meal": "string", "calories": "string", "notes": "string" },
-        "snack":     { "meal": "string", "calories": "string", "notes": "string" }
-      }
-    }
+    {{
+      "day": "{'اليوم 1' if language == 'ar' else 'Day 1'}",
+      "meals": {{
+        "breakfast": {{ "meal": "string", "calories": "450 {unit_hint}", "notes": "string" }},
+        "lunch":     {{ "meal": "string", "calories": "650 {unit_hint}", "notes": "string" }},
+        "dinner":    {{ "meal": "string", "calories": "500 {unit_hint}", "notes": "string" }},
+        "snack":     {{ "meal": "string", "calories": "180 {unit_hint}", "notes": "string" }}
+      }}
+    }}
   ],
   "disclaimer": "string"
-}
+}}
 
-The meal_plan array MUST contain exactly 15 items (Day 1 through Day 15).
-Respond with ONLY the JSON object. No other text.
+RULES:
+- The meal_plan array MUST contain exactly 15 items ({day_fmt}).
+- Always write macros in grams (e.g. {gram_hint}), NOT bare percentages.
+- Always include the calorie unit ({unit_hint}) in every meal's calories field.
+- Respond with ONLY the JSON object. No other text.
 """
 
     return variables + schema
@@ -322,23 +369,96 @@ def register(req: RegisterRequest):
     if existing:
         raise HTTPException(status_code=400, detail="Username already exists")
 
-    success = db.create_user(req.username, req.password, req.email)
+    success = db.create_user(req.username, req.password, req.email, is_verified=False, role="user")
     if not success:
         raise HTTPException(status_code=400, detail="Could not create user account")
 
-    logger.info("Registered new user in SQLite: %s", req.username)
-    return {"message": "User registered successfully"}
+    otp_code = f"{secrets.randbelow(900000) + 100000}"
+    db.save_otp(req.username, req.email, otp_code, ttl_minutes=10)
+    delivery = send_otp_email(req.email, req.username, otp_code)
+
+    logger.info("Registered new user in SQLite (pending OTP): %s via %s", req.username, delivery["mode"])
+    resp = {
+        "message": "Account created. Please enter the verification code sent to your email.",
+        "requires_verification": True,
+        "username": req.username,
+        "email": req.email,
+        "delivery": delivery["mode"],
+    }
+    if delivery["mode"] == "local_demo":
+        resp["demo_otp"] = otp_code
+    return resp
+
+
+@app.post("/auth/verify-otp")
+def verify_otp(req: VerifyOtpRequest):
+    user = db.get_user(req.username)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    ok, reason = db.verify_and_consume_otp(req.username, req.otp_code)
+    if not ok:
+        raise HTTPException(status_code=400, detail=reason)
+
+    role = user.get("role", "user")
+    token = create_token(req.username, role=role)
+    logger.info("User verified email OTP and logged in: %s", req.username)
+    return {
+        "message": reason,
+        "access_token": token,
+        "token_type": "bearer",
+        "username": req.username,
+        "role": role,
+    }
+
+
+@app.post("/auth/resend-otp")
+def resend_otp(req: ResendOtpRequest):
+    user = db.get_user(req.username)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.get("is_verified", 1):
+        return {"message": "Account is already verified", "already_verified": True}
+
+    otp_code = f"{secrets.randbelow(900000) + 100000}"
+    db.save_otp(req.username, user["email"], otp_code, ttl_minutes=10)
+    delivery = send_otp_email(user["email"], req.username, otp_code)
+
+    resp = {
+        "message": "A new verification code has been generated.",
+        "delivery": delivery["mode"],
+        "email": user["email"],
+    }
+    if delivery["mode"] == "local_demo":
+        resp["demo_otp"] = otp_code
+    return resp
 
 
 @app.post("/auth/login")
 def login(req: LoginRequest):
     user = db.get_user(req.username)
-    if not user or user["password"] != req.password:
+    if not user or not db.verify_password(req.password, user["password"]):
         raise HTTPException(status_code=401, detail="Invalid username or password")
 
-    token = create_token(req.username)
-    logger.info("User logged in: %s", req.username)
-    return {"access_token": token, "token_type": "bearer", "username": req.username}
+    # Transparently upgrade legacy plaintext passwords to PBKDF2 hash
+    if not user["password"].startswith(db.HASH_PREFIX):
+        db.upgrade_legacy_password(req.username, req.password)
+
+    if not user.get("is_verified", 1):
+        raise HTTPException(
+            status_code=403,
+            detail="Email not verified. Please enter the OTP verification code.",
+        )
+
+    role = user.get("role", "user")
+    token = create_token(req.username, role=role)
+    logger.info("User logged in: %s (role=%s)", req.username, role)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "username": req.username,
+        "role": role,
+    }
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 7 ─ SESSION ENDPOINTS (SQLite)
@@ -465,17 +585,19 @@ async def chat(
 
     provider = get_provider(req.provider)
     active_plan = session.get("diet_plan")
+    plan_before = json.dumps(active_plan, sort_keys=True, ensure_ascii=False) if active_plan else ""
     try:
-        reply = await provider.chat_with_history(
-            messages=chat_payload,
-            diet_plan=active_plan,
-            temperature=0.7,
-        )
-    except TypeError:
-        reply = await provider.chat_with_history(
-            messages=chat_payload,
-            temperature=0.7,
-        )
+        try:
+            reply = await provider.chat_with_history(
+                messages=chat_payload,
+                diet_plan=active_plan,
+                temperature=0.7,
+            )
+        except TypeError:
+            reply = await provider.chat_with_history(
+                messages=chat_payload,
+                temperature=0.7,
+            )
     except Exception as exc:
         logger.warning("Provider %s chat failed (%s), falling back to OfflineProvider", req.provider, exc)
         offline_p = OfflineProvider()
@@ -490,24 +612,28 @@ async def chat(
         offline_engine = OfflineProvider()
         plan_copy = copy.deepcopy(active_plan)
         sync_reply = await offline_engine.chat_with_history(messages=chat_payload, diet_plan=plan_copy)
-        if any(kw in sync_reply for kw in ["✅", "تم تحديث", "تم تبديل", "تم تعديل"]):
+        if any(kw in sync_reply for kw in ["✅", "تم تحديث", "تم تبديل", "تم تعديل", "Plan Updated"]):
             active_plan.clear()
             active_plan.update(plan_copy)
             # If the external provider gave a generic answer, enrich it with the confirmation
-            if "تم" not in reply:
+            if "تم" not in reply and "Updated" not in reply:
                 reply = f"{reply}\n\n{sync_reply}"
+
+    plan_after = json.dumps(active_plan, sort_keys=True, ensure_ascii=False) if active_plan else ""
+    plan_updated = bool(active_plan and plan_before != plan_after)
 
     # Save assistant reply to SQLite
     db.add_message(req.session_id, "assistant", reply)
-    if active_plan:
+    if plan_updated and active_plan:
         db.save_session_plan(req.session_id, active_plan, language=session.get("language", "ar"))
 
     # Return updated history and updated plan
     updated_history = db.get_messages(req.session_id)
     return {
-        "reply":     reply,
-        "history":   [{"role": m["role"], "content": m["content"]} for m in updated_history],
-        "diet_plan": active_plan,
+        "reply":        reply,
+        "history":      [{"role": m["role"], "content": m["content"]} for m in updated_history],
+        "diet_plan":    active_plan,
+        "plan_updated": plan_updated,
     }
 
 
@@ -525,11 +651,15 @@ def get_history(session_id: str, username: str = Depends(get_current_user)):
 
 @app.get("/health")
 def health():
+    transport = get_email_transport()
     return {
         "status":    "ok",
         "timestamp": datetime.utcnow().isoformat(),
         "version":   "2.0.0",
         "database":  "sqlite3 (connected)",
+        "smtp_configured": is_email_configured(),
+        "email_transport": transport,
+        "gmail_oauth_configured": is_gmail_oauth_configured(),
         "providers": {
             "offline":    True,
             "groq":       bool(GROQ_API_KEY),
@@ -538,13 +668,15 @@ def health():
     }
 
 @app.get("/admin/overview")
-def admin_overview(username: str = Depends(get_current_user)):
-    """Admin / Graduation Defense overview endpoint displaying database health and records."""
+def admin_overview(username: str = Depends(get_admin_user)):
+    """Admin / Graduation Defense overview endpoint displaying database health, stats, and records."""
     users = db.get_all_users()
     sessions = db.list_user_sessions(username)
+    stats = db.get_admin_stats()
     return {
         "total_registered_users": len(users),
         "user_sessions_count": len(sessions),
+        "stats": stats,
         "users": users,
     }
 
